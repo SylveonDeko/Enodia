@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -357,7 +358,7 @@ void i2c_init(u32 i2c_idx)
 		usleep(25);
 	}
 
-	(vu32)base[I2C_BUS_CLEAR_STATUS];
+	base[I2C_BUS_CLEAR_STATUS];
 	base[I2C_INT_STATUS] = base[I2C_INT_STATUS];
 }
 

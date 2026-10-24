@@ -5,6 +5,7 @@
  * Copyright (c) 2009 Samsung Electronics
  *                    Author: Michal Nazarewicz <m.nazarewicz@samsung.com>
  * Copyright (c) 2019-2024 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -743,7 +744,7 @@ DPRINTF("File read %X @ %X\n", amount, lba_offset);
 
 static int _scsi_inquiry(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
-	u8 *buf = (u8 *)bulk_ctxt->bulk_in_buf;
+	u8 *buf = bulk_ctxt->bulk_in_buf;
 
 	memset(buf, 0, 36);
 
@@ -824,7 +825,7 @@ static int _scsi_inquiry(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 static int _scsi_request_sense(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
-	u8 *buf = (u8 *)bulk_ctxt->bulk_in_buf;
+	u8 *buf = bulk_ctxt->bulk_in_buf;
 	u32 sd, sdinfo;
 	int valid;
 
@@ -848,7 +849,7 @@ static int _scsi_request_sense(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 static int _scsi_read_capacity(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
-	u8 *buf = (u8 *)bulk_ctxt->bulk_in_buf;
+	u8 *buf = bulk_ctxt->bulk_in_buf;
 	u32 lba = get_array_be_to_le32(&ums->cmnd[2]);
 	int pmi = ums->cmnd[8];
 
@@ -868,7 +869,7 @@ static int _scsi_read_capacity(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 static int _scsi_log_sense(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
-	u8  *buf = (u8 *)bulk_ctxt->bulk_in_buf;
+	u8  *buf = bulk_ctxt->bulk_in_buf;
 	u8  *buf0 = buf;
 	bool valid_page = false;
 
@@ -939,7 +940,7 @@ static int _scsi_log_sense(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 static int _scsi_mode_sense(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
-	u8  *buf = (u8 *)bulk_ctxt->bulk_in_buf;
+	u8  *buf = bulk_ctxt->bulk_in_buf;
 	u8  *buf0 = buf;
 	bool valid_page = false;
 
@@ -1103,7 +1104,7 @@ static int _scsi_prevent_allow_removal(usbd_gadget_ums_t *ums)
 
 static int _scsi_read_format_capacities(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
-	u8 *buf = (u8 *)bulk_ctxt->bulk_in_buf;
+	u8 *buf = bulk_ctxt->bulk_in_buf;
 
 	buf[0] = buf[1] = buf[2] = 0;
 	buf[3] = 8; // Only the Current/Maximum Capacity Descriptor.

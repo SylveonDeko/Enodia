@@ -63,7 +63,7 @@ int ini_parse(link_t *dst, const char *ini_path, bool is_dir)
 
 	char *lbuf     = NULL;
 	dirlist_t *filelist = NULL;
-	char *filename = (char *)malloc(256);
+	char *filename = malloc(256);
 
 	strcpy(filename, ini_path);
 

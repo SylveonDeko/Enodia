@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -37,7 +38,7 @@ se_ll_t *ll_src_ptr, *ll_dst_ptr;
 
 static void _se_ls_1bit(void *buf)
 {
-	u8 *block = (u8 *)buf;
+	u8 *block = buf;
 	u32 carry = 0;
 
 	for (int i = SE_AES_BLOCK_SIZE - 1; i >= 0; i--)
@@ -53,7 +54,7 @@ static void _se_ls_1bit(void *buf)
 
 static void _se_ls_1bit_le(void *buf)
 {
-	u32 *block = (u32 *)buf;
+	u32 *block = buf;
 	u32 carry = 0;
 
 	for (u32 i = 0; i < 4; i++)
@@ -382,8 +383,8 @@ int se_aes_crypt_xts_sec(u32 tweak_ks, u32 crypt_ks, int enc, u64 sec, void *dst
 {
 	u32 tmp[SE_AES_BLOCK_SIZE / sizeof(u32)];
 	u8 *tweak = (u8 *)tmp;
-	u8 *pdst = (u8 *)dst;
-	u8 *psrc = (u8 *)src;
+	u8 *pdst = dst;
+	u8 *psrc = src;
 
 	// Generate tweak.
 	for (int i = SE_AES_BLOCK_SIZE - 1; i >= 0; i--)
@@ -416,8 +417,8 @@ int se_aes_crypt_xts_sec(u32 tweak_ks, u32 crypt_ks, int enc, u64 sec, void *dst
 
 int se_aes_crypt_xts_sec_nx(u32 tweak_ks, u32 crypt_ks, int enc, u64 sec, u8 *tweak, bool regen_tweak, u32 tweak_exp, void *dst, void *src, u32 sec_size)
 {
-	u32 *pdst = (u32 *)dst;
-	u32 *psrc = (u32 *)src;
+	u32 *pdst = dst;
+	u32 *psrc = src;
 	u32 *ptweak = (u32 *)tweak;
 
 	if (regen_tweak)
@@ -468,8 +469,8 @@ int se_aes_crypt_xts_sec_nx(u32 tweak_ks, u32 crypt_ks, int enc, u64 sec, u8 *tw
 
 int se_aes_crypt_xts(u32 tweak_ks, u32 crypt_ks, int enc, u64 sec, void *dst, void *src, u32 secsize, u32 num_secs)
 {
-	u8 *pdst = (u8 *)dst;
-	u8 *psrc = (u8 *)src;
+	u8 *pdst = dst;
+	u8 *psrc = src;
 
 	for (u32 i = 0; i < num_secs; i++)
 		if (se_aes_crypt_xts_sec(tweak_ks, crypt_ks, enc, sec + i, pdst + secsize * i, psrc + secsize * i, secsize))
@@ -515,8 +516,8 @@ static int _se_sha_hash_256(void *hash, u64 total_size, const void *src, u32 src
 	SE(SE_SHA_MSG_LENGTH_3_REG) = 0;
 
 	// Set leftover size: BITS(src_size).
-	SE(SE_SHA_MSG_LEFT_0_REG) = (u32)(msg_left << 3);
-	SE(SE_SHA_MSG_LEFT_1_REG) = (u32)(msg_left >> 29);
+	SE(SE_SHA_MSG_LEFT_0_REG) = msg_left << 3;
+	SE(SE_SHA_MSG_LEFT_1_REG) = msg_left >> 29;
 	SE(SE_SHA_MSG_LEFT_2_REG) = 0;
 	SE(SE_SHA_MSG_LEFT_3_REG) = 0;
 
@@ -723,7 +724,7 @@ int se_aes_hash_cmac(u32 ks, void *hash, const void *src, u32 size)
 		return 1;
 
 	// Copy output hash.
-	u32 *hash32 = (u32 *)hash;
+	u32 *hash32 = hash;
 	for (u32 i = 0; i < (SE_AES_CMAC_DIGEST_SIZE / sizeof(u32)); i++)
 		hash32[i] = SE(SE_HASH_RESULT_REG + sizeof(u32) * i);
 

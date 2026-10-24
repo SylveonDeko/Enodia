@@ -60,7 +60,7 @@ static int _config_kip1(launch_ctxt_t *ctxt, const char *value)
 
 	if (value[strlen(value) - 1] == '*')
 	{
-		char *dir = (char *)malloc(256);
+		char *dir = malloc(256);
 		strcpy(dir, value);
 
 		u32 dirlen = 0;
@@ -80,7 +80,7 @@ static int _config_kip1(launch_ctxt_t *ctxt, const char *value)
 
 				strcpy(dir + dirlen, filelist->name[i]);
 
-				merge_kip_t *mkip1 = (merge_kip_t *)malloc(sizeof(merge_kip_t));
+				merge_kip_t *mkip1 = malloc(sizeof(merge_kip_t));
 				mkip1->kip1 = sd_file_read(dir, &size);
 				if (!mkip1->kip1)
 				{
@@ -102,7 +102,7 @@ static int _config_kip1(launch_ctxt_t *ctxt, const char *value)
 	}
 	else
 	{
-		merge_kip_t *mkip1 = (merge_kip_t *)malloc(sizeof(merge_kip_t));
+		merge_kip_t *mkip1 = malloc(sizeof(merge_kip_t));
 		mkip1->kip1 = sd_file_read(value, &size);
 		if (!mkip1->kip1)
 		{

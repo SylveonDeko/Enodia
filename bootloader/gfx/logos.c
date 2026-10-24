@@ -337,7 +337,7 @@ u8 *render_static_bootlogo()
 	gfx_clear_grey(0x1B);
 
 	// Set default logo.
-	u8 *logo_buf = (void *)malloc(SZ_16K);
+	u8 *logo_buf = malloc(SZ_16K);
 	blz_uncompress_srcdest(bootlogo_blz, sizeof(bootlogo_blz), logo_buf, BOOTLOGO_SIZE);
 	gfx_set_rect_grey(logo_buf, BOOTLOGO_WIDTH, BOOTLOGO_HEIGHT, BOOTLOGO_X, BOOTLOGO_Y);
 
@@ -390,7 +390,7 @@ bool render_ticker(u32 boot_wait, u32 backlight, bool no_ticker)
 	ticker_step_us /= 1280;
 
 	// Save bottom lines.
-	u32 *logo_line = (u32 *)malloc(1280 * sizeof(u32) * 2);
+	u32 *logo_line = malloc(1280 * sizeof(u32) * 2);
 	for (u32 i = 1280; !no_ticker && i >= 1; i--)
 	{
 		logo_line[i - 1]        = gfx_ctxt.fb[i * gfx_ctxt.width - 2];

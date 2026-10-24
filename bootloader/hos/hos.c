@@ -4,6 +4,7 @@
  * Copyright (c) 2018 Ced2911
  * Copyright (c) 2018-2026 CTCaer
  * Copyright (c) 2018 balika011
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -215,7 +216,7 @@ static void _hos_eks_save()
 		}
 
 		// Get keys.
-		u8 *keys = (u8 *)zalloc(SZ_8K);
+		u8 *keys = zalloc(SZ_8K);
 		se_aes_ctx_get_keys(keys + SZ_4K, keys, SE_KEY_128_SIZE);
 
 		// Set magic and personalized info.
@@ -342,8 +343,8 @@ static int _hos_keygen(pkg1_eks_t *eks, u32 mkey, tsec_ctxt_t *tsec_ctxt, bool s
 		tsec_ctxt->type = TSEC_FW_TYPE_EMU;
 
 		// Prepare smmu tsec page for 6.2.0.
-		u8 *tsec_paged = (u8 *)smmu_page_zalloc(3);
-		memcpy(tsec_paged, (void *)tsec_ctxt->fw, tsec_ctxt->size);
+		u8 *tsec_paged = smmu_page_zalloc(3);
+		memcpy(tsec_paged, tsec_ctxt->fw, tsec_ctxt->size);
 		tsec_ctxt->fw = tsec_paged;
 	}
 	else if (use_tsec) // 7.0.0+
@@ -548,7 +549,7 @@ static int _read_emmc_pkg1(launch_ctxt_t *ctxt)
 {
 	const u32 pk1_offset = h_cfg.t210b01 ? sizeof(bl_hdr_t210b01_t) : 0; // Skip T210B01 OEM header.
 	u32 bootloader_offset = PKG1_BOOTLOADER_MAIN_OFFSET;
-	ctxt->pkg1 = (void *)malloc(PKG1_BOOTLOADER_SIZE);
+	ctxt->pkg1 = malloc(PKG1_BOOTLOADER_SIZE);
 
 try_load:
 	// Read package1.
@@ -667,7 +668,7 @@ static bool _get_fs_exfat_compatible(link_t *info, u32 *hos_revision)
 
 	LIST_FOREACH_ENTRY(pkg2_kip1_info_t, ki, info, link)
 	{
-		if (strcmp((char *)ki->kip1->name, "FS"))
+		if (strcmp(ki->kip1->name, "FS"))
 			continue;
 
 		if (se_sha_hash_256_oneshot(sha_buf, ki->kip1, ki->size))
@@ -812,7 +813,7 @@ void hos_launch(ini_sec_t *cfg)
 
 	// Check if secmon is exosphere.
 	if (ctxt.secmon)
-		is_exo = !memcmp((void *)((u8 *)ctxt.secmon + ctxt.secmon_size - 4), "LENY", 4);
+		is_exo = !memcmp((u8 *)ctxt.secmon + ctxt.secmon_size - 4, "LENY", 4);
 
 	// Get secmon and warmboot bases.
 	const pkg1_id_t *pk1_latest = pkg1_get_latest();
@@ -899,14 +900,14 @@ void hos_launch(ini_sec_t *cfg)
 			goto error;
 		}
 
-		pkg1_warmboot_patch((void *)&ctxt);
+		pkg1_warmboot_patch(&ctxt);
 	}
 
 	// Replace 'SecureMonitor' if requested or patch Pkg2 checks if needed.
 	if (ctxt.secmon)
 		memcpy((void *)secmon_base, ctxt.secmon, ctxt.secmon_size);
 	else
-		pkg1_secmon_patch((void *)&ctxt, secmon_base, h_cfg.t210b01);
+		pkg1_secmon_patch(&ctxt, secmon_base, h_cfg.t210b01);
 
 	gfx_puts("Loaded warmboot and secmon\n");
 
@@ -991,7 +992,7 @@ void hos_launch(ini_sec_t *cfg)
 
 	// Merge extra KIP1s into loaded ones.
 	LIST_FOREACH_ENTRY(merge_kip_t, mki, &ctxt.kip1_list, link)
-		pkg2_merge_kip(&kip1_info, (pkg2_kip1_t *)mki->kip1);
+		pkg2_merge_kip(&kip1_info, mki->kip1);
 
 	// Check if FS is compatible with exFAT and if 5.1.0 or 10.2.0.
 	if (!ctxt.stock && (sd_fs.fs_type == FS_EXFAT || mkey == HOS_MKEY_VER_500 || ctxt.pkg1_id->fuses == 13))

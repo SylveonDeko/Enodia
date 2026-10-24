@@ -2,6 +2,7 @@
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2026 CTCaer
  * Copyright (c) 2018 balika011
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -46,7 +47,7 @@ static lv_res_t _create_window_dump_done(int error, char *dump_filenames)
 	lv_mbox_set_recolor_text(mbox, true);
 	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
 
-	char *txt_buf = (char *)malloc(SZ_4K);
+	char *txt_buf = malloc(SZ_4K);
 
 	if (error)
 		s_printf(txt_buf, "#FFDD00 Failed to dump to# %s#FFDD00 !#\nError: %d", dump_filenames, error);
@@ -80,7 +81,7 @@ static lv_res_t _cal0_dump_window_action(lv_obj_t *btns, const char * txt)
 		{
 			char path[64];
 			emmcsn_path_impl(path, "/dumps", "cal0.bin", NULL);
-			error = sd_save_to_file((u8 *)cal0_buf, SZ_32K, path);
+			error = sd_save_to_file(cal0_buf, SZ_32K, path);
 
 			sd_unmount();
 		}
@@ -104,7 +105,7 @@ static lv_res_t _battery_dump_window_action(lv_obj_t * btn)
 		max17050_dump_regs(buf);
 
 		emmcsn_path_impl(path, "/dumps", "fuel_gauge.bin", NULL);
-		error = sd_save_to_file((u8 *)buf, 0x200, path);
+		error = sd_save_to_file(buf, 0x200, path);
 
 		sd_unmount();
 	}
@@ -259,7 +260,7 @@ static lv_res_t _create_mbox_cal0(lv_obj_t *btn)
 
 	lv_mbox_set_text(mbox, "#C7EA46 CAL0 Info#");
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 	txt_buf[0] = 0;
 
 	lv_obj_t * lb_desc = lv_label_create(mbox, NULL);
@@ -604,7 +605,7 @@ static lv_res_t _create_window_hw_info_status(lv_obj_t *btn)
 
 	lv_obj_t * lb_val = lv_label_create(val, lb_desc);
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 
 	// Decode fuses.
 	char *sku;
@@ -1187,7 +1188,7 @@ static lv_res_t _create_window_hw_info_status(lv_obj_t *btn)
 			strcat(txt_buf, "#FFDD00 OEM Clone TSP#");
 		else if (touch_panel)
 		{
-			if ((u8)touch_panel->idx == (u8)-2) // Touch panel not found, print gpios.
+			if (touch_panel->idx == (u8)-2) // Touch panel not found, print gpios.
 			{
 				s_printf(txt_buf + strlen(txt_buf), "%2X%2X%2X #FFDD00 Contact me!#",
 					touch_panel->gpio0, touch_panel->gpio1, touch_panel->gpio2);
@@ -1212,7 +1213,7 @@ static lv_res_t _create_window_hw_info_status(lv_obj_t *btn)
 		case 0x00100100:
 			strcat(txt_buf, "4CD60D/0");
 			if (touch_panel)
-				panel_ic_paired = (u8)touch_panel->idx == (u8)-1;
+				panel_ic_paired = touch_panel->idx == (u8)-1;
 			break;
 
 		case 0x00100200: // 4CD 1602.
@@ -1328,7 +1329,7 @@ static lv_res_t _create_window_bootrom_info_status(lv_obj_t *btn)
 	lv_label_set_recolor(lb_desc, true);
 	lv_label_set_style(lb_desc, &monospace_text);
 
-	char *txt_buf = (char *)malloc(SZ_4K);
+	char *txt_buf = malloc(SZ_4K);
 	ipatches_txt = txt_buf;
 	s_printf(txt_buf, "#00DDFF Ipatches:#\n#FF8000 Address  "SYMBOL_DOT"  Val  "SYMBOL_DOT"  Instruction#\n");
 
@@ -1407,8 +1408,8 @@ static lv_res_t _create_mbox_emmc_sandisk_report(lv_obj_t * btn)
 	lv_mbox_set_text(mbox, "#C7EA46 Sandisk Device Report#");
 
 	u8 *buf = zalloc(EMMC_BLOCKSIZE);
-	char *txt_buf = (char *)malloc(SZ_32K);
-	char *txt_buf2 = (char *)malloc(SZ_32K);
+	char *txt_buf = malloc(SZ_32K);
+	char *txt_buf2 = malloc(SZ_32K);
 	txt_buf[0] = 0;
 	txt_buf2[0] = 0;
 
@@ -1508,7 +1509,7 @@ static lv_res_t _create_mbox_emmc_sandisk_report(lv_obj_t * btn)
 
 	u8 advanced_report = 0;
 	for (u32 i = 0; i < sizeof(mmc_sandisk_advanced_report_t); i++)
-		advanced_report |= *(u8 *)((u8 *)&rpt->advanced + i);
+		advanced_report |= *((u8 *)&rpt->advanced + i);
 
 	if (advanced_report)
 	{
@@ -1593,8 +1594,8 @@ static lv_res_t _create_mbox_sd_vendor_info(lv_obj_t * btn)
 	manual_system_maintenance(true);
 
 	u8 *buf = zalloc(EMMC_BLOCKSIZE);
-	char *txt_buf = (char *)malloc(SZ_32K);
-	char *txt_buf2 = (char *)malloc(SZ_32K);
+	char *txt_buf = malloc(SZ_32K);
+	char *txt_buf2 = malloc(SZ_32K);
 	txt_buf[0] = 0;
 	txt_buf2[0] = 0;
 
@@ -1756,7 +1757,7 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 	lv_mbox_set_recolor_text(mbox, true);
 	lv_obj_set_width(mbox, LV_HOR_RES * 3 / 7);
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 
 	s_printf(txt_buf, "#FF8000 %s Benchmark#\n[Raw Reads] Abort: VOL- & VOL+", sd_bench ? "SD Card" : "eMMC");
 
@@ -2113,7 +2114,7 @@ static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
 	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
 	lv_label_set_recolor(lb_desc, true);
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 	txt_buf[0] = '\n';
 	txt_buf[1] = 0;
 	u16 *emmc_errors;
@@ -2432,7 +2433,7 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 
 	lv_obj_t * lb_val = lv_label_create(val, lb_desc);
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 	s_printf(txt_buf, "#00DDFF v%d.00#\n", sd_storage_get_scr_sda_ver(&sd_storage));
 
 	// Identify manufacturer.
@@ -2859,7 +2860,7 @@ static lv_res_t _create_window_battery_status(lv_obj_t *btn)
 
 	lv_obj_t * lb_val = lv_label_create(val, lb_desc);
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 	int value = 0;
 
 	// Fuel gauge IC info.

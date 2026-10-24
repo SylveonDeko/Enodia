@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -107,7 +108,7 @@ static void parse_external_kip_patches()
 			_kip_id_sets_cnt++;
 		}
 
-		kip1_patchset_t *patchsets = (kip1_patchset_t *)zalloc(sizeof(kip1_patchset_t) * 16); // Max 16 patchsets per kip.
+		kip1_patchset_t *patchsets = zalloc(sizeof(kip1_patchset_t) * 16); // Max 16 patchsets per kip.
 
 		u32 patchset_idx;
 		for (patchset_idx = 0; kip->patchset[patchset_idx].name != NULL; patchset_idx++)
@@ -249,7 +250,7 @@ int pkg2_parse_kips(link_t *info, pkg2_hdr_t *pkg2, bool *new_pkg2)
 	for (u32 i = 0; i < ini1->num_procs; i++)
 	{
 		pkg2_kip1_t *kip1 = (pkg2_kip1_t *)ptr;
-		pkg2_kip1_info_t *ki = (pkg2_kip1_info_t *)malloc(sizeof(pkg2_kip1_info_t));
+		pkg2_kip1_info_t *ki = malloc(sizeof(pkg2_kip1_info_t));
 		ki->kip1 = kip1;
 		ki->size = _pkg2_calc_kip1_size(kip1);
 		list_append(info, &ki->link);
@@ -284,7 +285,7 @@ DPRINTF("replaced kip %s (new size %08X)\n", kip1->name, ki->size);
 
 void pkg2_add_kip(link_t *info, pkg2_kip1_t *kip1)
 {
-	pkg2_kip1_info_t *ki = (pkg2_kip1_info_t *)malloc(sizeof(pkg2_kip1_info_t));
+	pkg2_kip1_info_t *ki = malloc(sizeof(pkg2_kip1_info_t));
 	ki->kip1 = kip1;
 	ki->size = _pkg2_calc_kip1_size(kip1);
 DPRINTF("added kip %s (size %08X)\n", kip1->name, ki->size);
@@ -371,16 +372,16 @@ static int _decompress_kip(pkg2_kip1_info_t *ki, u32 sectsToDecomp)
 
 static int _kipm_inject(const char *kipm_path, char *target_name, pkg2_kip1_info_t *ki)
 {
-	if (strcmp((char *)ki->kip1->name, target_name))
+	if (strcmp(ki->kip1->name, target_name))
 		return 1;
 
 	u32 size = 0;
-	u8 *kipm_data = (u8 *)sd_file_read(kipm_path, &size);
+	u8 *kipm_data = sd_file_read(kipm_path, &size);
 	if (!kipm_data)
 		return 1;
 
 	u32 inject_size = size - sizeof(ki->kip1->caps);
-	u8 *kip_patched_data = (u8 *)malloc(ki->size + inject_size);
+	u8 *kip_patched_data = malloc(ki->size + inject_size);
 
 	// Copy headers.
 	memcpy(kip_patched_data, ki->kip1, sizeof(pkg2_kip1_t));
@@ -510,13 +511,13 @@ const char *pkg2_patch_kips(link_t *info, char *patch_names)
 		// Reset hash so it can be calculated for the new kip.
 		kip_hash[0] = 0;
 
-		bool emummc_patch_apply = emummc_patch_selected && !strcmp((char *)ki->kip1->name, "FS");
+		bool emummc_patch_apply = emummc_patch_selected && !strcmp(ki->kip1->name, "FS");
 
 		// Check all SHA256 ID sets. (IDs are grouped per KIP. IDs are still unique.)
 		for (u32 kip_id_idx = 0; kip_id_idx < _kip_id_sets_cnt; kip_id_idx++)
 		{
 			// Check if KIP name macthes ID's KIP name.
-			if (strcmp((char *)ki->kip1->name, _kip_id_sets[kip_id_idx].name) != 0)
+			if (strcmp(ki->kip1->name, _kip_id_sets[kip_id_idx].name) != 0)
 				continue;
 
 			// Check if there are patches to apply.
@@ -687,7 +688,7 @@ static const u8 mkey_vector_7xx[SE_KEY_128_SIZE] =
 u8 pkg2_keyslot;
 pkg2_hdr_t *pkg2_decrypt(void *data, u8 mkey, bool is_exo)
 {
-	u8 *pdata = (u8 *)data;
+	u8 *pdata = data;
 
 	// Skip signature.
 	pdata += 0x100;
@@ -787,11 +788,11 @@ DPRINTF("adding kip1 '%s' @ %08X (%08X)\n", (char *)ki->kip1->name, (u32)ki->kip
 
 void pkg2_build_encrypt(void *dst, void *hos_ctxt, link_t *kips_info, bool is_exo)
 {
-	launch_ctxt_t *ctxt = (launch_ctxt_t *)hos_ctxt;
+	launch_ctxt_t *ctxt = hos_ctxt;
 	u32 meso_magic = *(u32 *)(ctxt->kernel + 4);
 	u32 kernel_size = ctxt->kernel_size;
 	u8 mkey = ctxt->pkg1_id->mkey;
-	u8 *pdst = (u8 *)dst;
+	u8 *pdst = dst;
 
 	// Force new Package2 if Mesosphere.
 	bool is_meso = (meso_magic & 0xF0FFFFFF) == ATM_MESOSPHERE;
@@ -868,7 +869,7 @@ DPRINTF("INI1 encrypted\n");
 		u8 *pk2_hash_data = (u8 *)dst + 0x100 + sizeof(pkg2_hdr_t);
 		for (u32 i = PKG2_SEC_KERNEL; i <= PKG2_SEC_UNUSED; i++)
 		{
-			se_sha_hash_256_oneshot(hdr->sec_sha256[i], (void *)pk2_hash_data, hdr->sec_size[i]);
+			se_sha_hash_256_oneshot(hdr->sec_sha256[i], pk2_hash_data, hdr->sec_size[i]);
 			pk2_hash_data += hdr->sec_size[i];
 		}
 	}

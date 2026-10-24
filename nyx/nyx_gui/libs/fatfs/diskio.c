@@ -55,14 +55,14 @@ DRESULT disk_read (
 	switch (pdrv)
 	{
 	case DRIVE_SD:
-		return sdmmc_storage_read(&sd_storage, sector, count, (void *)buff);
+		return sdmmc_storage_read(&sd_storage, sector, count, buff);
 	case DRIVE_RAM:
-		return ram_disk_read(sector, count, (void *)buff);
+		return ram_disk_read(sector, count, buff);
 	case DRIVE_EMMC:
-		return sdmmc_storage_read(&emmc_storage, sector, count, (void *)buff);
+		return sdmmc_storage_read(&emmc_storage, sector, count, buff);
 	case DRIVE_BIS:
 	case DRIVE_EMU:
-		return nx_emmc_bis_read(sector, count, (void *)buff);
+		return nx_emmc_bis_read(sector, count, buff);
 	}
 
 	return RES_ERROR;
@@ -105,7 +105,7 @@ DRESULT disk_ioctl (
 	void *buff		/* Buffer to send/receive control data */
 )
 {
-	DWORD *buf = (DWORD *)buff;
+	DWORD *buf = buff;
 
 	switch (pdrv)
 	{
@@ -179,7 +179,7 @@ DRESULT disk_set_info (
 	void *buff		/* Buffer to send/receive control data */
 )
 {
-	DWORD *buf = (DWORD *)buff;
+	DWORD *buf = buff;
 
 	if (cmd == SET_SECTOR_COUNT)
 	{

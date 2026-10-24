@@ -1205,7 +1205,7 @@ static int _usbd_handle_ep0_control_transfer()
 			_usbd_handle_get_descriptor(&transmit_data, (void **)&desc, &size, &ep_stall);
 			break;
 		case USB_REQUEST_GET_CONFIGURATION:
-			desc = (u8 *)&usbd_otg->config_num;
+			desc = &usbd_otg->config_num;
 			size = _wLength;
 			transmit_data = true;
 			break;

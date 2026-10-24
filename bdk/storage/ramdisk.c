@@ -32,7 +32,7 @@ int ram_disk_init(void *ram_fs, u32 ramdisk_size)
 {
 	int res = 0;
 	disk_size = ramdisk_size;
-	FATFS *ram_fatfs = (FATFS *)ram_fs;
+	FATFS *ram_fatfs = ram_fs;
 
 	// If ramdisk is not raw, format it.
 	if (ram_fs)

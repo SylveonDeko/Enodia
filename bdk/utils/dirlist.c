@@ -32,7 +32,7 @@ dirlist_t *dirlist(const char *directory, const char *pattern, u32 flags)
 	bool show_dirs   = !!(flags & DIR_SHOW_DIRS);
 	bool ascii_order = !!(flags & DIR_ASCII_ORDER);
 
-	dirlist_t *dir_entries = (dirlist_t *)malloc(sizeof(dirlist_t));
+	dirlist_t *dir_entries = malloc(sizeof(dirlist_t));
 
 	// Setup pointer tree.
 	for (u32 i = 0; i < DIR_MAX_ENTRIES; i++)

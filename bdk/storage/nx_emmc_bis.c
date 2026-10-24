@@ -246,7 +246,7 @@ static int nx_emmc_bis_read_block(u32 sector, u32 count, void *buff)
 
 int nx_emmc_bis_read(u32 sector, u32 count, void *buff)
 {
-	u8 *buf = (u8 *)buff;
+	u8 *buf = buff;
 	u32 curr_sct = sector;
 
 	while (count)
@@ -270,7 +270,7 @@ int nx_emmc_bis_read(u32 sector, u32 count, void *buff)
 
 int nx_emmc_bis_write(u32 sector, u32 count, void *buff)
 {
-	u8 *buf = (u8 *)buff;
+	u8 *buf = buff;
 	u32 curr_sct = sector;
 
 	while (count)

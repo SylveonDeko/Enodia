@@ -580,7 +580,7 @@ void gfx_set_rect_land_block(u32 *fb, const u32 *buf, u32 pos_x, u32 pos_y, u32 
 				+ (((x2 % 32) >> 4) << 5)
 				+ ((y % 2) << 4) + (x2 % 16);
 
-			*(u32 *)(fb + (addr >> 2)) = *ptr++;
+			*(fb + (addr >> 2)) = *ptr++;
 		}
 	}
 

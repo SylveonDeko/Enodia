@@ -142,7 +142,7 @@ static bool _pkg2_key_unwrap_validate(pkg2_hdr_t *tmp_test, pkg2_hdr_t *hdr, u8 
 pkg2_hdr_t *pkg2_decrypt(void *data, u8 mkey)
 {
 	pkg2_hdr_t mkey_test;
-	u8 *pdata = (u8 *)data;
+	u8 *pdata = data;
 	u8 pkg2_keyslot = 8;
 
 	// Skip signature.

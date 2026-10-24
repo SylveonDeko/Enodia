@@ -285,7 +285,7 @@ void max17050_fix_configuration()
 
 void max17050_dump_regs(void *buf)
 {
-	u16 *buff = (u16 *)buf;
+	u16 *buff = buf;
 
 	// Unlock model table.
 	u16 unlock = 0x59;

@@ -2,6 +2,7 @@
  * Copyright (c) 2018 naehrwert
  *
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -112,7 +113,7 @@ static void _reloc_append(u32 payload_dst, u32 payload_src, u32 payload_size)
 
 bool is_ipl_updated(void *buf, u32 size, const char *path, bool force)
 {
-	ipl_ver_meta_t *update_ft = (ipl_ver_meta_t *)(buf + PATCHED_RELOC_SZ + sizeof(boot_cfg_t));
+	ipl_ver_meta_t *update_ft = buf + PATCHED_RELOC_SZ + sizeof(boot_cfg_t);
 
 	bool magic_valid  = update_ft->magic == ipl_ver.magic;
 	bool force_update = force && !magic_valid;
@@ -122,9 +123,9 @@ bool is_ipl_updated(void *buf, u32 size, const char *path, bool force)
 	if (!force && magic_valid)
 	{
 		// Copy reserved config.
-		if (size && !is_valid_old && memcmp((u8 *)(IPL_LOAD_ADDR + VERSION_RCFG_OFF), (u8 *)(buf + VERSION_RCFG_OFF), sizeof(rsvd_cfg_t)))
+		if (size && !is_valid_old && memcmp((u8 *)(IPL_LOAD_ADDR + VERSION_RCFG_OFF), buf + VERSION_RCFG_OFF, sizeof(rsvd_cfg_t)))
 		{
-			memcpy((u8 *)(buf + VERSION_RCFG_OFF), (u8 *)(IPL_LOAD_ADDR + VERSION_RCFG_OFF), sizeof(rsvd_cfg_t));
+			memcpy(buf + VERSION_RCFG_OFF, (u8 *)(IPL_LOAD_ADDR + VERSION_RCFG_OFF), sizeof(rsvd_cfg_t));
 			sd_save_to_file(buf, size, path);
 		}
 

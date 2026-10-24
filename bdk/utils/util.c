@@ -192,7 +192,7 @@ long strtol(const char *nptr, char **endptr, register int base)
 
 int atoi(const char *nptr)
 {
-  return (int)strtol(nptr, (char **)NULL, 10);
+  return (int)strtol(nptr, NULL, 10);
 }
 
 void reg_write_array(vu32 *base, const reg_cfg_t *cfg, u32 num_cfg)
@@ -317,6 +317,6 @@ void power_set_state(power_state_t state)
 
 void power_set_state_ex(void *param)
 {
-	power_state_t *state = (power_state_t *)param;
+	power_state_t *state = param;
 	power_set_state(*state);
 }

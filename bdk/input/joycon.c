@@ -2,6 +2,7 @@
  * Joy-Con UART driver for Nintendo Switch
  *
  * Copyright (c) 2019-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -913,7 +914,7 @@ static void _jc_rcv_pkt(jc_dev_t *jc)
 	if (!jc->detected)
 		return;
 
-	u32 len = uart_recv(jc->uart, (u8 *)jc->buf, sizeof(jc->buf));
+	u32 len = uart_recv(jc->uart, jc->buf, sizeof(jc->buf));
 	if (len < 8)
 		return;
 
@@ -1015,7 +1016,7 @@ set_mode:
 		break;
 	}
 
-	_jc_send_hid_cmd(jc, JC_HID_SUBCMD_CHARGE_SET, (u8 *)&new_mode, sizeof(new_mode));
+	_jc_send_hid_cmd(jc, JC_HID_SUBCMD_CHARGE_SET, &new_mode, sizeof(new_mode));
 	jc->charger_req = true;
 
 	jc->last_status_req_time = get_tmr_ms() + 15;
@@ -1256,7 +1257,7 @@ static void _jc_conn_init(jc_dev_t *jc)
 	 * Actual connection timeout is 2000ms on official Joycon.
 	 * Based on last JC_WIRED_CMD_HID_CONN/JC_WIRED_HID sent.
 	 */
-	if (((u32)get_tmr_ms() - jc->last_received_time) > 1800)
+	if ((get_tmr_ms() - jc->last_received_time) > 1800)
 	{
 		if (!jc->sio_mode)
 			_jc_power_supply(jc->uart, true);

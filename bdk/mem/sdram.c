@@ -1458,7 +1458,7 @@ static void *_sdram_get_params_t210()
 		if (sdram_cfg_vendor_patches_t210[i].dramcf & DRAM_ID(dramid))
 			params[sdram_cfg_vendor_patches_t210[i].offset] = sdram_cfg_vendor_patches_t210[i].val;
 
-	return (void *)params;
+	return params;
 }
 
 void *sdram_get_params_t210b01()
@@ -1473,13 +1473,13 @@ void *sdram_get_params_t210b01()
 	// Patch parameters if needed.
 	u8 dram_code = dram_encoding_t210b01[dramid];
 	if (!dram_code)
-		return (void *)params;
+		return params;
 
 	for (u32 i = 0; i < ARRAY_SIZE(sdram_cfg_vendor_patches_t210b01); i++)
 		if (sdram_cfg_vendor_patches_t210b01[i].dramcf & DRAM_CC(dram_code))
 			params[sdram_cfg_vendor_patches_t210b01[i].offset] = sdram_cfg_vendor_patches_t210b01[i].val;
 
-	return (void *)params;
+	return params;
 }
 
 /*
@@ -1517,7 +1517,7 @@ void *sdram_get_params_patched()
 	sdram_params->emc_bct_spare12 = (IPATCH_BASE + 11 * 4);
 	sdram_params->emc_bct_spare13 = IPATCH_CONFIG(0x100FDE, 0xE320);
 */
-	return (void *)sdram_params;
+	return sdram_params;
 }
 
 void sdram_init()
@@ -1527,7 +1527,7 @@ void sdram_init()
 
 	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210)
 	{
-		const sdram_params_t210_t *params = (const sdram_params_t210_t *)_sdram_get_params_t210();
+		const sdram_params_t210_t *params = _sdram_get_params_t210();
 		if (params->memory_type != MEMORY_TYPE_LPDDR4)
 			return;
 
@@ -1538,7 +1538,7 @@ void sdram_init()
 	}
 	else
 	{
-		const sdram_params_t210b01_t *params = (const sdram_params_t210b01_t *)sdram_get_params_t210b01();
+		const sdram_params_t210b01_t *params = sdram_get_params_t210b01();
 		if (params->memory_type != MEMORY_TYPE_LPDDR4)
 			return;
 

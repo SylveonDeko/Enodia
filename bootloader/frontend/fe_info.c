@@ -376,7 +376,7 @@ void print_battery_info()
 
 	print_battery_charger_info();
 
-	u8 *buf = (u8 *)malloc(0x100 * 2);
+	u8 *buf = malloc(0x100 * 2);
 
 	gfx_printf("%k\n\nBattery Fuel Gauge Registers:\n%k", TXT_CLR_CYAN_L, TXT_CLR_DEFAULT);
 
@@ -386,7 +386,7 @@ void print_battery_info()
 		usleep(2500);
 	}
 
-	gfx_hexdump(0, (u8 *)buf, 0x200);
+	gfx_hexdump(0, buf, 0x200);
 
 	btn_wait();
 }

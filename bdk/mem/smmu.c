@@ -84,7 +84,7 @@ void *smmu_page_zalloc(u32 num)
 
 static pde_t *_smmu_pdir_alloc()
 {
-	pde_t *pdir = (pde_t *)smmu_page_zalloc(1);
+	pde_t *pdir = smmu_page_zalloc(1);
 
 	// Initialize pdes with no permissions.
 	for (u32 pdn = 0; pdn < SMMU_PDIR_COUNT; pdn++)
@@ -240,7 +240,7 @@ void smmu_map(void *ptb, u32 iova, u64 iopa, u32 pages, u32 attr)
 	// Map pages to page table entries. VA/PA should be aligned to 4KB.
 	for (u32 i = 0; i < pages; i++)
 	{
-		pte_t *pte = _smmu_get_pte((pde_t *)ptb, iova);
+		pte_t *pte = _smmu_get_pte(ptb, iova);
 
 		pte->page = SMMU_ADDR_TO_PFN(iopa);
 		pte->attr = attr;
@@ -254,7 +254,7 @@ void smmu_map(void *ptb, u32 iova, u64 iopa, u32 pages, u32 attr)
 
 void smmu_map_huge(void *ptb, u32 iova, u64 iopa, u32 regions, u32 attr)
 {
-	pde_t *pdir = (pde_t *)ptb;
+	pde_t *pdir = ptb;
 
 	// Map 4MB regions to page directory entries. VA/PA should be aligned to 4MB.
 	for (u32 i = 0; i < regions; i++)

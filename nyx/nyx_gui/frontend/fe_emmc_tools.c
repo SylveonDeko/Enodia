@@ -2,6 +2,7 @@
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018 Rajko Stojadinovic
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -44,7 +45,7 @@ extern char *emmcsn_path_impl(char *path, char *sub_dir, char *filename, sdmmc_s
 static void _get_valid_partition(u32 *sector_start, u32 *sector_size, u32 *part_idx, bool backup)
 {
 	sd_mount();
-	mbr_t *mbr = (mbr_t *)zalloc(sizeof(mbr_t));
+	mbr_t *mbr = zalloc(sizeof(mbr_t));
 	sdmmc_storage_read(&sd_storage, 0, 1, mbr);
 
 	*part_idx = 0;
@@ -94,7 +95,7 @@ static void _get_valid_partition(u32 *sector_start, u32 *sector_size, u32 *part_
 	// Get emuMMC GPP size.
 	if (backup && *part_idx && *sector_size)
 	{
-		gpt_t *gpt = (gpt_t *)zalloc(sizeof(gpt_t));
+		gpt_t *gpt = zalloc(sizeof(gpt_t));
 		sdmmc_storage_read(&sd_storage, (*sector_start) + 0x4001, 1, gpt);
 
 		u32 new_size = gpt->header.alt_lba + 1;
@@ -521,7 +522,7 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 		totalSectors -= currPartIdx * (multipartSplitSize / EMMC_BLOCKSIZE);
 		lbaStartPart = lba_curr; // Update the start LBA for verification.
 	}
-	u64 totalSize = (u64)((u64)totalSectors << 9);
+	u64 totalSize = (u64)totalSectors << 9;
 	if (!isSmallSdCard && (sd_fs.fs_type == FS_EXFAT || totalSize <= FAT32_FILESIZE_LIMIT))
 		clmt = f_expand_cltbl(&fp, SZ_4M, totalSize);
 	else
@@ -620,7 +621,7 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 
 			bytesWritten = 0;
 
-			totalSize = (u64)((u64)totalSectors << 9);
+			totalSize = (u64)totalSectors << 9;
 			clmt = f_expand_cltbl(&fp, SZ_4M, MIN(totalSize, multipartSplitSize));
 		}
 
@@ -696,7 +697,7 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 
 		manual_system_maintenance(false);
 
-		pct = (u64)((u64)(lba_curr - part->lba_start) * 100u) / (u64)(lba_end - part->lba_start);
+		pct = (u64)(lba_curr - part->lba_start) * 100u / (u64)(lba_end - part->lba_start);
 		if (pct != prevPct)
 		{
 			lv_bar_set_value(gui->bar, pct);
@@ -777,7 +778,7 @@ void dump_emmc_selected(emmcPartType_t dumpType, emmc_tool_gui_t *gui)
 	int res = 1;
 	u32 timer = 0;
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 	gui->txt_buf = txt_buf;
 
 	txt_buf[0] = 0;
@@ -1015,7 +1016,7 @@ static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_pa
 		lv_label_ins_text(gui->label_info, LV_LABEL_POS_LAST, gui->txt_buf);
 
 		// Stat total size of the part files.
-		while ((u32)((u64)totalCheckFileSize >> (u64)9) != totalSectors)
+		while ((u32)(totalCheckFileSize >> (u64)9) != totalSectors)
 		{
 			_update_filename(outFilename, sdPathLen, numSplitParts);
 
@@ -1026,7 +1027,7 @@ static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_pa
 			lv_label_ins_text(gui->label_info, LV_LABEL_POS_LAST, gui->txt_buf);
 			manual_system_maintenance(true);
 
-			if ((u32)((u64)totalCheckFileSize >> (u64)9) > totalSectors)
+			if ((u32)(totalCheckFileSize >> (u64)9) > totalSectors)
 			{
 				strcpy(gui->txt_buf, "\n#FF8000 Size of SD Card split backup exceeds#\n#FF8000 eMMC's selected part size!#\n#FFDD00 Aborting...#");
 				lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
@@ -1049,7 +1050,7 @@ static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_pa
 				else
 				{
 					// Set new total sectors and lba end sector for percentage calculations.
-					totalSectors = (u32)((u64)totalCheckFileSize >> (u64)9);
+					totalSectors = (u32)(totalCheckFileSize >> (u64)9);
 					part->lba_end = totalSectors + part->lba_start - 1;
 					lba_end = part->lba_end;
 				}
@@ -1066,9 +1067,9 @@ static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_pa
 			}
 			else
 			{
-				totalCheckFileSize += (u64)fno.fsize;
+				totalCheckFileSize += fno.fsize;
 
-				if (check_4MB_aligned && (((u64)fno.fsize) % SZ_4M))
+				if (check_4MB_aligned && (fno.fsize % SZ_4M))
 				{
 					strcpy(gui->txt_buf, "\n#FFDD00 The split file must be a#\n#FFDD00 multiple of 4 MiB.#\n#FFDD00 Aborting...#");
 					lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
@@ -1083,11 +1084,11 @@ static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_pa
 			numSplitParts++;
 		}
 
-		s_printf(gui->txt_buf, "%X sectors total.\n", (u32)((u64)totalCheckFileSize >> (u64)9));
+		s_printf(gui->txt_buf, "%X sectors total.\n", (u32)(totalCheckFileSize >> (u64)9));
 		lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 		manual_system_maintenance(true);
 
-		if ((u32)((u64)totalCheckFileSize >> (u64)9) != totalSectors)
+		if ((u32)(totalCheckFileSize >> (u64)9) != totalSectors)
 		{
 			lv_obj_t *warn_mbox_bg = create_mbox_text(
 				"#FF8000 Size of SD Card split backup does not match#\n#FF8000 eMMC's selected part size!#\n\n"
@@ -1107,7 +1108,7 @@ static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_pa
 			lv_obj_del(warn_mbox_bg);
 
 			// Set new total sectors and lba end sector for percentage calculations.
-			totalSectors = (u32)((u64)totalCheckFileSize >> (u64)9);
+			totalSectors = (u32)(totalCheckFileSize >> (u64)9);
 			part->lba_end = totalSectors + part->lba_start - 1;
 			lba_end = part->lba_end;
 		}
@@ -1150,9 +1151,9 @@ multipart_not_allowed:
 
 		return 2;
 	}
-	else if (!use_multipart && (((u32)((u64)f_size(&fp) >> (u64)9)) != totalSectors)) // Check total restore size vs emmc size.
+	else if (!use_multipart && (((u32)(f_size(&fp) >> (u64)9)) != totalSectors)) // Check total restore size vs emmc size.
 	{
-		if (((u32)((u64)f_size(&fp) >> (u64)9)) > totalSectors)
+		if (((u32)(f_size(&fp) >> (u64)9)) > totalSectors)
 		{
 			strcpy(gui->txt_buf, "\n#FF8000 Size of SD Card backup exceeds#\n#FF8000 eMMC's selected part size!#\n#FFDD00 Aborting...#");
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
@@ -1184,14 +1185,14 @@ multipart_not_allowed:
 			lv_obj_del(warn_mbox_bg);
 		}
 		// Set new total sectors and lba end sector for percentage calculations.
-		totalSectors = (u32)((u64)f_size(&fp) >> (u64)9);
+		totalSectors = (u32)(f_size(&fp) >> (u64)9);
 		lba_end = totalSectors + part->lba_start - 1;
 	}
 	else
 	{
-		fileSize = (u64)f_size(&fp);
+		fileSize = f_size(&fp);
 		s_printf(gui->txt_buf, "\nTotal restore size: %d MiB.\n",
-			(u32)((use_multipart ? (u64)totalCheckFileSize : fileSize) >> (u64)9) >> SECTORS_TO_MIB_COEFF);
+			(u32)((use_multipart ? totalCheckFileSize : fileSize) >> (u64)9) >> SECTORS_TO_MIB_COEFF);
 		lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 		manual_system_maintenance(true);
 	}
@@ -1282,7 +1283,7 @@ multipart_not_allowed:
 
 				return 1;
 			}
-			fileSize = (u64)f_size(&fp);
+			fileSize = f_size(&fp);
 			bytesWritten = 0;
 			clmt = f_expand_cltbl(&fp, SZ_4M, 0);
 		}
@@ -1347,7 +1348,7 @@ multipart_not_allowed:
 				res = sdmmc_storage_write(&sd_storage, lba_curr + sd_sector_off, num, buf);
 			manual_system_maintenance(false);
 		}
-		pct = (u64)((u64)(lba_curr - part->lba_start) * 100u) / (u64)(lba_end - part->lba_start);
+		pct = (u64)(lba_curr - part->lba_start) * 100u / (u64)(lba_end - part->lba_start);
 		if (pct != prevPct)
 		{
 			lv_bar_set_value(gui->bar, pct);
@@ -1410,7 +1411,7 @@ void restore_emmc_selected(emmcPartType_t restoreType, emmc_tool_gui_t *gui)
 	int res = 0;
 	u32 timer = 0;
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 	gui->txt_buf = txt_buf;
 
 	txt_buf[0] = 0;

@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 M4xw
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -151,7 +152,7 @@ uintptr_t ianos_static_module(char *path, void *private)
 	moduleEntrypoint ep = (moduleEntrypoint)epaddr;
 	ep(private, &_bdk_params);
 
-	return (uintptr_t)epaddr;
+	return epaddr;
 
 error:
 	free((void *)ctx.eaddr);

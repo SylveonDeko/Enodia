@@ -170,7 +170,7 @@ int parse_pkg3(launch_ctxt_t *ctxt, const char *path)
 
 	// Get PKG3 Meta header offset.
 	u32 pkg3_meta_addr = *(u32 *)(pkg3 + PKG3_META_OFFSET);
-	pkg3_meta_t *pkg3_meta = (pkg3_meta_t *)(pkg3 + pkg3_meta_addr);
+	pkg3_meta_t *pkg3_meta = pkg3 + pkg3_meta_addr;
 
 	// Check if valid PKG3 and parse it.
 	if (pkg3_meta->magic == PKG3_MAGIC)
@@ -185,11 +185,11 @@ int parse_pkg3(launch_ctxt_t *ctxt, const char *path)
 		ctxt->pkg3_hosver = pkg3_meta->hos_ver;
 
 		// Parse PKG3 contents.
-		pkg3_content_t *curr_pkg3_cnt = (pkg3_content_t *)(pkg3 + pkg3_meta->cnt_off);
+		pkg3_content_t *curr_pkg3_cnt = pkg3 + pkg3_meta->cnt_off;
 		void *content;
 		for (u32 i = 0; i < pkg3_meta->cnt_count; i++)
 		{
-			content = (void *)(pkg3 + curr_pkg3_cnt[i].offset);
+			content = pkg3 + curr_pkg3_cnt[i].offset;
 
 			// Check if offset is inside limits.
 			if ((curr_pkg3_cnt[i].offset + curr_pkg3_cnt[i].size) > pkg3_meta->size)
@@ -219,7 +219,7 @@ int parse_pkg3(launch_ctxt_t *ctxt, const char *path)
 				if (should_skip)
 					continue;
 
-				merge_kip_t *mkip1 = (merge_kip_t *)malloc(sizeof(merge_kip_t));
+				merge_kip_t *mkip1 = malloc(sizeof(merge_kip_t));
 				mkip1->kip1 = content;
 				list_append(&ctxt->kip1_list, &mkip1->link);
 				DPRINTF("Loaded %s.kip1 from PKG3 (size %08X)\n", curr_pkg3_cnt[i].name, curr_pkg3_cnt[i].size);

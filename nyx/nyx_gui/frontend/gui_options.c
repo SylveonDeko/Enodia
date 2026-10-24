@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -1158,8 +1159,8 @@ static lv_res_t _joycon_info_dump_action(lv_obj_t * btn)
 	bool nx_hoag = fuse_read_hw_type() == FUSE_NX_HW_TYPE_HOAG;
 	jc_gamepad_rpt_t *jc_pad = jc_get_bt_pairing_info(&is_l_hos, &is_r_hos);
 
-	char *data = (char *)malloc(SZ_16K);
-	char *txt_buf = (char *)malloc(SZ_4K);
+	char *data = malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_4K);
 
 	if (!nx_hoag && !jc_pad)
 		error = 255;

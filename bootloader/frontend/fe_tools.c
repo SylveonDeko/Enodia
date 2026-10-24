@@ -38,7 +38,7 @@ static void _toggle_autorcm(bool enable)
 
 	int i, sect = 0;
 	u8 corr_mod0, mod1;
-	u8 *tempbuf = (u8 *)malloc(0x200);
+	u8 *tempbuf = malloc(0x200);
 
 	// Get the correct RSA modulus byte masks.
 	nx_emmc_get_autorcm_masks(&corr_mod0, &mod1);
@@ -77,7 +77,7 @@ static void _disable_autorcm() { _toggle_autorcm(false); }
 bool tools_autorcm_enabled()
 {
 	u8 mod0, mod1;
-	u8 *tempbuf = (u8 *)malloc(0x200);
+	u8 *tempbuf = malloc(0x200);
 
 	// Get the correct RSA modulus byte masks.
 	nx_emmc_get_autorcm_masks(&mod0, &mod1);
@@ -122,7 +122,7 @@ void menu_autorcm()
 	bool enabled = tools_autorcm_enabled();
 
 	// Create AutoRCM menu.
-	ment_t *ments = (ment_t *)malloc(sizeof(ment_t) * 6);
+	ment_t *ments = malloc(sizeof(ment_t) * 6);
 
 	ments[0].type = MENT_BACK;
 	ments[0].caption = "Back";

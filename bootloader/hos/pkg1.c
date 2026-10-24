@@ -272,7 +272,7 @@ const u8 *pkg1_unpack(void *wm_dst, u32 *wb_sz, void *sm_dst, void *ldr_dst, con
 void pkg1_secmon_patch(void *hos_ctxt, u32 secmon_base, bool t210b01)
 {
 	const patch_t *secmon_patchset;
-	launch_ctxt_t *ctxt = (launch_ctxt_t *)hos_ctxt;
+	launch_ctxt_t *ctxt = hos_ctxt;
 
 	// Patch Secmon to allow for an unsigned package2 and patched kernel.
 	if (!t210b01 && ctxt->pkg1_id->secmon_patchset)
@@ -323,7 +323,7 @@ void pkg1_secmon_patch(void *hos_ctxt, u32 secmon_base, bool t210b01)
 
 void pkg1_warmboot_patch(void *hos_ctxt)
 {
-	launch_ctxt_t *ctxt = (launch_ctxt_t *)hos_ctxt;
+	launch_ctxt_t *ctxt = hos_ctxt;
 	const patch_t *warmboot_patchset;
 
 	// Patch warmboot on T210 to allow downgrading.
@@ -346,7 +346,7 @@ void pkg1_warmboot_patch(void *hos_ctxt)
 
 int pkg1_warmboot_config(void *hos_ctxt, u32 warmboot_base, u32 fuses_fw, u8 mkey)
 {
-	launch_ctxt_t *ctxt = (launch_ctxt_t *)hos_ctxt;
+	launch_ctxt_t *ctxt = hos_ctxt;
 	int res = 0;
 
 	if (h_cfg.t210b01)
@@ -419,7 +419,7 @@ int pkg1_warmboot_config(void *hos_ctxt, u32 warmboot_base, u32 fuses_fw, u8 mke
 void pkg1_warmboot_rsa_mod(u32 warmboot_base)
 {
 	// Set warmboot binary rsa modulus.
-	u8 *rsa_mod = (u8 *)malloc(EMMC_BLOCKSIZE);
+	u8 *rsa_mod = malloc(EMMC_BLOCKSIZE);
 
 	emmc_set_partition(EMMC_BOOT0);
 

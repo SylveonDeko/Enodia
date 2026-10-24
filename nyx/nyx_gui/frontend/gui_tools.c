@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -64,7 +65,7 @@ bool get_set_autorcm_status(bool toggle)
 
 	emmc_initialize(false);
 
-	u8 *tempbuf = (u8 *)malloc(0x200);
+	u8 *tempbuf = malloc(0x200);
 	emmc_set_partition(EMMC_BOOT0);
 	sdmmc_storage_read(&emmc_storage, 0x200 / EMMC_BLOCKSIZE, 1, tempbuf);
 
@@ -350,7 +351,7 @@ static lv_res_t _create_mbox_ums_error(int error)
 
 static void usb_gadget_set_text(void *lbl, const char *text)
 {
-	lv_label_set_text((lv_obj_t *)lbl, text);
+	lv_label_set_text(lbl, text);
 	manual_system_maintenance(true);
 }
 
@@ -969,7 +970,7 @@ static lv_res_t _create_window_unset_abit_tool(lv_obj_t *btn)
 		lv_obj_set_size(desc2, LV_HOR_RES * 10 / 11, LV_VER_RES - (LV_DPI * 11 / 7) * 4);
 		lv_obj_t * lb_desc2 = lv_label_create(desc2, lb_desc);
 
-		char *txt_buf = (char *)malloc(0x500);
+		char *txt_buf = malloc(0x500);
 
 		if (!total[0] && !total[1])
 			s_printf(txt_buf, "#96FF00 Done! No change was needed.#");
@@ -1151,13 +1152,13 @@ static lv_res_t _create_window_dump_pk12_tool(lv_obj_t *btn)
 	char path[128];
 
 	u8 mkey = 0;
-	u8 *pkg1 = (u8 *)zalloc(SZ_256K);
-	u8 *warmboot = (u8 *)zalloc(SZ_256K);
-	u8 *secmon = (u8 *)zalloc(SZ_256K);
-	u8 *loader = (u8 *)zalloc(SZ_256K);
-	u8 *pkg2   = (u8 *)zalloc(SZ_8M);
+	u8 *pkg1 = zalloc(SZ_256K);
+	u8 *warmboot = zalloc(SZ_256K);
+	u8 *secmon = zalloc(SZ_256K);
+	u8 *loader = zalloc(SZ_256K);
+	u8 *pkg2   = zalloc(SZ_8M);
 
-	char *txt_buf  = (char *)malloc(SZ_16K);
+	char *txt_buf  = malloc(SZ_16K);
 
 	if (emmc_initialize(false))
 	{
@@ -1251,7 +1252,7 @@ static lv_res_t _create_window_dump_pk12_tool(lv_obj_t *btn)
 
 		// Read the correct eks for older HOS versions.
 		const u32 eks_size = sizeof(pkg1_eks_t);
-		pkg1_eks_t *eks = (pkg1_eks_t *)malloc(eks_size);
+		pkg1_eks_t *eks = malloc(eks_size);
 		emmc_set_partition(EMMC_BOOT0);
 		sdmmc_storage_read(&emmc_storage, PKG1_HOS_EKS_OFFSET + (mkey * eks_size) / EMMC_BLOCKSIZE,
 										  eks_size / EMMC_BLOCKSIZE, eks);
@@ -1276,7 +1277,7 @@ static lv_res_t _create_window_dump_pk12_tool(lv_obj_t *btn)
 		// Dump the BCTs from blocks 2/3 (backup) which are normally valid.
 		static const u32 BCT_SIZE = 0x2800;
 		static const u32 BLK_SIZE = SZ_16K / EMMC_BLOCKSIZE;
-		u8 *bct = (u8 *)zalloc(BCT_SIZE);
+		u8 *bct = zalloc(BCT_SIZE);
 		sdmmc_storage_read(&emmc_storage, BLK_SIZE * 2 + BLK_SIZE * idx, BCT_SIZE / EMMC_BLOCKSIZE, bct);
 		emmcsn_path_impl(path, bct_paths[idx], "bct.bin", &emmc_storage);
 		if (sd_save_to_file(bct, 0x2800, path))
@@ -1357,7 +1358,7 @@ static lv_res_t _create_window_dump_pk12_tool(lv_obj_t *btn)
 
 		// Read in package2 header and get package2 real size.
 		static const u32 PKG2_OFFSET = 0x4000;
-		u8 *tmp = (u8 *)malloc(EMMC_BLOCKSIZE);
+		u8 *tmp = malloc(EMMC_BLOCKSIZE);
 		emmc_part_read(pkg2_part, PKG2_OFFSET / EMMC_BLOCKSIZE, 1, tmp);
 		u32 *hdr_pkg2_raw = (u32 *)(tmp + 0x100);
 		u32 pkg2_size = hdr_pkg2_raw[0] ^ hdr_pkg2_raw[2] ^ hdr_pkg2_raw[3];
@@ -1733,7 +1734,7 @@ static void _create_tab_tools_arc_rcm_pkg12(lv_theme_t *th, lv_obj_t *parent)
 	}
 	autorcm_btn = btn3;
 
-	char *txt_buf = (char *)malloc(SZ_4K);
+	char *txt_buf = malloc(SZ_4K);
 
 	s_printf(txt_buf,
 		"Allows you to enter RCM without using #C7EA46 VOL+# & #C7EA46 HOME# (jig).\n"

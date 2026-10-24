@@ -2,6 +2,7 @@
  * Timer/Watchdog driver for Tegra X1
  *
  * Copyright (c) 2019 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -42,7 +43,7 @@ u32 get_tmr_ms()
 
 u32 get_tmr_us()
 {
-	return (u32)TMR(TIMERUS_CNTR_1US);
+	return TMR(TIMERUS_CNTR_1US);
 }
 
 void msleep(u32 ms)
@@ -60,13 +61,13 @@ void msleep(u32 ms)
 void usleep(u32 us)
 {
 #ifdef USE_RTC_TIMER
-	u32 start = (u32)TMR(TIMERUS_CNTR_1US);
+	u32 start = TMR(TIMERUS_CNTR_1US);
 
 	// Check if timer is at upper limits and use BPMP sleep so it doesn't wake up immediately.
 	if ((start + us) < start)
 		bpmp_usleep(us);
 	else
-		while ((u32)(TMR(TIMERUS_CNTR_1US) - start) <= us) // Casting to u32 is important!
+		while (TMR(TIMERUS_CNTR_1US) - start <= us) // Casting to u32 is important!
 			;
 #else
 	bpmp_usleep(us);

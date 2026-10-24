@@ -407,7 +407,7 @@ int fuse_read_evp_thunk(u32 *iram_evp_thunks, u32 *iram_evp_thunks_len)
 	int evp_thunk_written = 0;
 	void *evp_thunk_dst_addr = 0;
 	bool t210b01 = hw_get_chip_id() == GP_HIDREV_MAJOR_T210B01;
-	u32 *evp_thunk_tmp = (u32 *)malloc(sizeof(evp_thunk_template));
+	u32 *evp_thunk_tmp = malloc(sizeof(evp_thunk_template));
 
 	memcpy(evp_thunk_tmp, evp_thunk_template, sizeof(evp_thunk_template));
 	memset(iram_evp_thunks, 0, *iram_evp_thunks_len);
@@ -452,7 +452,7 @@ int fuse_read_evp_thunk(u32 *iram_evp_thunks, u32 *iram_evp_thunks_len)
 			{
 				evp_thunk_dst_addr = (void *)iram_evp_thunks;
 
-				memcpy(evp_thunk_dst_addr, (void *)evp_thunk_tmp, sizeof(evp_thunk_template));
+				memcpy(evp_thunk_dst_addr, evp_thunk_tmp, sizeof(evp_thunk_template));
 				evp_thunk_dst_addr += sizeof(evp_thunk_template);
 				evp_thunk_written = 1;
 				*iram_evp_thunks_len = sizeof(evp_thunk_template);

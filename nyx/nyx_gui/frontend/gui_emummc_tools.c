@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2019-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -207,8 +208,8 @@ static void _create_mbox_emummc_raw()
 	lv_mbox_set_recolor_text(mbox, true);
 	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 6);
 
-	char *txt_buf = (char *)malloc(SZ_16K);
-	mbr_t *mbr = (mbr_t *)malloc(sizeof(mbr_t));
+	char *txt_buf = malloc(SZ_16K);
+	mbr_t *mbr = malloc(sizeof(mbr_t));
 
 	memset(&mbr_ctx, 0, sizeof(mbr_ctxt_t));
 
@@ -363,7 +364,7 @@ static lv_res_t _create_mbox_emummc_create(lv_obj_t *btn)
 
 static void _change_raw_emummc_part_type()
 {
-	mbr_t *mbr = (mbr_t *)malloc(sizeof(mbr_t));
+	mbr_t *mbr = malloc(sizeof(mbr_t));
 	sdmmc_storage_read(&sd_storage, 0, 1, mbr);
 	mbr->partitions[mbr_ctx.part_idx].type = 0xE0;
 	sdmmc_storage_write(&sd_storage, 0, 1, mbr);
@@ -404,7 +405,7 @@ static void _create_emummc_migrated_mbox()
 
 static void _migrate_sd_raw_emummc_based()
 {
-	char *tmp = (char *)malloc(0x80);
+	char *tmp = malloc(0x80);
 	s_printf(tmp, "emuMMC/RAW%d", mbr_ctx.part_idx);
 
 	sd_mount();
@@ -432,10 +433,10 @@ static void _migrate_sd_raw_emummc_based()
 
 static void _migrate_sd_backup_file_based()
 {
-	char *emu_path = (char *)malloc(128);
-	char *parts_path = (char *)malloc(128);
-	char *backup_path = (char *)malloc(128);
-	char *backup_file_path = (char *)malloc(128);
+	char *emu_path = malloc(128);
+	char *parts_path = malloc(128);
+	char *backup_path = malloc(128);
+	char *backup_file_path = malloc(128);
 
 	sd_mount();
 	f_mkdir("emuMMC");
@@ -572,7 +573,7 @@ static lv_res_t _create_emummc_migrate_action(lv_obj_t * btns, const char * txt)
 	lv_mbox_set_recolor_text(mbox, true);
 	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 6);
 
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 
 	if (backup)
 	{
@@ -636,9 +637,9 @@ static lv_res_t _create_mbox_emummc_migrate(lv_obj_t *btn)
 		"Please choose what type of migration you want to do.\n"
 		"Anything that was not found will have the button disabled.");
 
-	char *path_buf = (char *)malloc(0x512);
-	mbr_t *mbr = (mbr_t *)malloc(sizeof(mbr_t));
-	u8 *efi_part = (u8 *)malloc(0x200);
+	char *path_buf = malloc(0x512);
+	mbr_t *mbr = malloc(sizeof(mbr_t));
+	u8 *efi_part = malloc(0x200);
 
 	sd_mount();
 	sdmmc_storage_read(&sd_storage, 0, 1, mbr);
@@ -837,7 +838,7 @@ static lv_res_t _create_change_emummc_window(lv_obj_t *btn_caller)
 	emummc_img = malloc(sizeof(emummc_images_t));
 	emummc_img->win = win;
 
-	mbr_t *mbr = (mbr_t *)malloc(sizeof(mbr_t));
+	mbr_t *mbr = malloc(sizeof(mbr_t));
 	char *path = malloc(512);
 
 	sdmmc_storage_read(&sd_storage, 0, 1, mbr);
@@ -1099,7 +1100,7 @@ lv_res_t create_win_emummc_tools(lv_obj_t *btn)
 
 	lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
 	lv_label_set_recolor(label_txt2, true);
-	char *txt_buf = (char *)malloc(SZ_16K);
+	char *txt_buf = malloc(SZ_16K);
 
 	if (emu_info.enabled)
 	{

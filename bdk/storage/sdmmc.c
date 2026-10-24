@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -330,7 +331,7 @@ static int _sdmmc_storage_handle_io_error(sdmmc_storage_t *storage, bool first_r
 
 static int _sdmmc_storage_readwrite(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf, u32 is_write)
 {
-	u8 *bbuf = (u8 *)buf;
+	u8 *bbuf = buf;
 	u32 sct_off = sector;
 	u32 sct_total = num_sectors;
 	bool first_reinit = true;
@@ -1986,7 +1987,7 @@ static bool _sd_storage_get_bus_uhs_support(u32 bus_width, u32 type)
 void sdmmc_storage_init_wait_sd()
 {
 	// T210/T210B01 WAR: Wait exactly 239ms for IO and Controller power to discharge.
-	u32 sd_poweroff_time = (u32)get_tmr_ms() - sd_power_cycle_time_start;
+	u32 sd_poweroff_time = get_tmr_ms() - sd_power_cycle_time_start;
 	if (sd_poweroff_time < 239)
 		msleep(239 - sd_poweroff_time);
 }

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2019-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -820,7 +821,7 @@ static lv_res_t _action_flash_linux_data(lv_obj_t * btns, const char * txt)
 		goto exit;
 	}
 
-	u64 fileSize = (u64)f_size(&fp);
+	u64 fileSize = f_size(&fp);
 
 	u32 num = 0;
 	u32 pct = 0;
@@ -864,7 +865,7 @@ static lv_res_t _action_flash_linux_data(lv_obj_t * btns, const char * txt)
 
 				goto exit;
 			}
-			fileSize = (u64)f_size(&fp);
+			fileSize = f_size(&fp);
 			bytesWritten = 0;
 			clmt = f_expand_cltbl(&fp, SZ_4M, 0);
 		}
@@ -912,7 +913,7 @@ static lv_res_t _action_flash_linux_data(lv_obj_t * btns, const char * txt)
 		}
 
 		// Update completion percentage.
-		pct = (u64)((u64)lba_curr * 100u) / (u64)l4t_flash_ctxt.image_size_sct;
+		pct = (u64)lba_curr * 100u / (u64)l4t_flash_ctxt.image_size_sct;
 		if (pct != prevPct)
 		{
 			lv_bar_set_value(bar, pct);
@@ -1097,7 +1098,7 @@ static lv_res_t _action_check_flash_linux(lv_obj_t *btn)
 			break;
 
 		// Check if current part is unaligned.
-		if ((u64)fno.fsize % SZ_4M)
+		if (fno.fsize % SZ_4M)
 		{
 			// Get next part filename.
 			idx++;
@@ -1117,10 +1118,10 @@ static lv_res_t _action_check_flash_linux(lv_obj_t *btn)
 			}
 
 			// Last part. Align size to LBA (SD_BLOCKSIZE).
-			fno.fsize = ALIGN((u64)fno.fsize, SD_BLOCKSIZE);
+			fno.fsize = ALIGN(fno.fsize, SD_BLOCKSIZE);
 			idx--;
 		}
-		l4t_flash_ctxt.image_size_sct += (u64)fno.fsize >> 9;
+		l4t_flash_ctxt.image_size_sct += fno.fsize >> 9;
 
 		idx++;
 	}
@@ -2719,7 +2720,7 @@ static lv_res_t _action_fix_mbr_gpt(lv_obj_t *btn)
 			continue;
 		}
 
-		emmc_part_t *part = (emmc_part_t *)zalloc(sizeof(emmc_part_t));
+		emmc_part_t *part = zalloc(sizeof(emmc_part_t));
 
 		part->index = i;
 		part->lba_start = gpt->entries[i].lba_start;

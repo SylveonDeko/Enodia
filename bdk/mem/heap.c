@@ -115,7 +115,7 @@ static void *_heap_alloc(u32 size)
 
 static void _heap_free(void *addr)
 {
-	hnode_t *node = (hnode_t *)(addr - sizeof(hnode_t));
+	hnode_t *node = addr - sizeof(hnode_t);
 
 	// Check if heap owns this address.
 	if (addr < _heap.start || node->used != HEAP_USED_MAGIC)
@@ -171,7 +171,7 @@ void *malloc(u32 size)
 
 void *zalloc(u32 size)
 {
-	void *buf = (void *)_heap_alloc(size);
+	void *buf = _heap_alloc(size);
 	memset(buf, 0, ALIGN(size, sizeof(hnode_t))); // Clear the aligned size.
 	return buf;
 }

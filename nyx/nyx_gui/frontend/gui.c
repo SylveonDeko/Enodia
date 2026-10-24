@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -460,7 +461,7 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 	if (jc_pad->plus || jc_pad->minus)
 	{
 handle_console:
-		if (((u32)get_tmr_ms() - jc_drv_ctx.console_timeout) > 1000)
+		if ((get_tmr_ms() - jc_drv_ctx.console_timeout) > 1000)
 		{
 			if (!console_enabled)
 			{
@@ -598,7 +599,7 @@ console:
 	{
 		if (!jc_drv_ctx.cursor_hidden)
 		{
-			if (((u32)get_tmr_ms() - jc_drv_ctx.cursor_timeout) > 3000)
+			if ((get_tmr_ms() - jc_drv_ctx.cursor_timeout) > 3000)
 			{
 				// Remove cursor and hide it.
 				lv_indev_set_cursor(jc_drv_ctx.indev_jc, NULL);
