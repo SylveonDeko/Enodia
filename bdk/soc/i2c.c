@@ -18,6 +18,7 @@
 
 #include <string.h>
 
+#include <soc/clock.h>
 #include <soc/i2c.h>
 #include <soc/t210.h>
 #include <soc/timer.h>
@@ -190,6 +191,13 @@ static int _i2c_recv_normal(u32 i2c_idx, u8 *buf, u32 size, u32 dev_addr)
 	return 0;
 }
 
+// Reset the controller after a failed packet transfer.
+static void _i2c_recover(u32 i2c_idx)
+{
+	clock_enable_i2c(i2c_idx);
+	i2c_init(i2c_idx);
+}
+
 static int _i2c_send_packet(u32 i2c_idx, const u8 *buf, u32 size, u32 dev_addr)
 {
 	if (size > 32)
@@ -207,6 +215,9 @@ static int _i2c_send_packet(u32 i2c_idx, const u8 *buf, u32 size, u32 dev_addr)
 
 	// Set and flush FIFO.
 	base[I2C_FIFO_CONTROL] = RX_FIFO_FLUSH | TX_FIFO_FLUSH;
+
+	// Clear stale NACK and arbitration lost events.
+	base[I2C_INT_STATUS] = base[I2C_INT_STATUS];
 
 	// Load configuration.
 	_i2c_load_cfg_wait(base);
@@ -234,6 +245,11 @@ static int _i2c_send_packet(u32 i2c_idx, const u8 *buf, u32 size, u32 dev_addr)
 	u32 timeout = get_tmr_ms() + 200;
 	while (((base[I2C_PACKET_TRANSFER_STATUS] >> 4) & 0xFFF) != (size - 1))
 	{
+		if (base[I2C_INT_STATUS] & (NO_ACK | ARB_LOST))
+		{
+			res = 1;
+			break;
+		}
 		if (get_tmr_ms() > timeout)
 		{
 			res = 1;
@@ -248,6 +264,9 @@ static int _i2c_send_packet(u32 i2c_idx, const u8 *buf, u32 size, u32 dev_addr)
 	// Wait for STOP and disable packet mode.
 	usleep(20);
 	base[I2C_CNFG] &= ~(PACKET_MODE_GO | NORMAL_MODE_GO);
+
+	if (res)
+		_i2c_recover(i2c_idx);
 
 	return res;
 }
@@ -274,6 +293,9 @@ int i2c_xfer_packet(u32 i2c_idx, u32 dev_addr, const u8 *tx_buf, u32 tx_size, u8
 	// Load configuration.
 	_i2c_load_cfg_wait(base);
 
+	// Clear stale NACK and arbitration lost events.
+	base[I2C_INT_STATUS] = base[I2C_INT_STATUS];
+
 	// Initiate transaction on packet mode.
 	base[I2C_CNFG] = (base[I2C_CNFG] & ~NORMAL_MODE_GO) | PACKET_MODE_GO;
 
@@ -297,6 +319,11 @@ int i2c_xfer_packet(u32 i2c_idx, u32 dev_addr, const u8 *tx_buf, u32 tx_size, u8
 	u32 timeout = get_tmr_ms() + 200;
 	while (((base[I2C_PACKET_TRANSFER_STATUS] >> 4) & 0xFFF) != (tx_size - 1))
 	{
+		if (base[I2C_INT_STATUS] & (NO_ACK | ARB_LOST))
+		{
+			res = 1;
+			goto out;
+		}
 		if (get_tmr_ms() > timeout)
 		{
 			res = 1;
@@ -322,6 +349,11 @@ int i2c_xfer_packet(u32 i2c_idx, u32 dev_addr, const u8 *tx_buf, u32 tx_size, u8
 			rx_size -= len;
 		}
 
+		if (base[I2C_INT_STATUS] & (NO_ACK | ARB_LOST))
+		{
+			res = 1;
+			break;
+		}
 		if (get_tmr_ms() > timeout)
 		{
 			res = 1;
@@ -337,6 +369,9 @@ out:
 	// Wait for STOP and disable packet mode.
 	usleep(20);
 	base[I2C_CNFG] &= ~(PACKET_MODE_GO | NORMAL_MODE_GO);
+
+	if (res)
+		_i2c_recover(i2c_idx);
 
 	return res;
 }
