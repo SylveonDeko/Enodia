@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2025 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -41,6 +42,9 @@
 #include <storage/mbr_gpt.h>
 #include <utils/util.h>
 #include <gfx_utils.h>
+#include <memory_map.h>
+
+#define FF_GETFREE_CHUNK_SECTORS (SZ_1M / FF_MAX_SS)
 
 #define EFSPRINTF(text, ...) print_error(); gfx_printf("%k"text"%k\n", 0xFFFFFF00, 0xFFFFFFFF);
 //#define EFSPRINTF(...)
@@ -1253,6 +1257,43 @@ static DWORD get_fat (		/* 0xFFFFFFFF:Disk error, 1:Internal error, 2..0x7FFFFFF
 /*-----------------------------------------------------------------------*/
 /* FAT access - Change value of a FAT entry                              */
 /*-----------------------------------------------------------------------*/
+
+static FRESULT put_chain_fat32 (
+	FATFS* fs,		/* Corresponding filesystem object */
+	DWORD scl,		/* First cluster of the chain */
+	DWORD tcl		/* Number of clusters in the chain */
+)
+{
+	BYTE *fbuf = (BYTE *)SDXC_BUF_ALIGNED;
+	UINT epsec = SS(fs) / 4;	/* Entries per sector */
+	DWORD clst = scl, end = scl + tcl;
+	DWORD sect = fs->fatbase + scl / epsec;
+	DWORD last = fs->fatbase + (end - 1) / epsec;
+	FRESULT res;
+
+	if (scl < 2 || end > fs->n_fatent || tcl == 0) return FR_INT_ERR;
+
+	res = sync_window(fs);	/* Flush the window, the FAT is written directly */
+	if (res != FR_OK) return res;
+
+	while (sect <= last) {
+		DWORD cnt = MIN(last - sect + 1, FF_GETFREE_CHUNK_SECTORS);
+		DWORD base = (sect - fs->fatbase) * epsec;	/* First entry held by this chunk */
+		if (disk_read(fs->pdrv, fbuf, sect, cnt) != RES_OK) return FR_DISK_ERR;
+		for (; clst < end && clst < base + cnt * epsec; clst++) {
+			BYTE *p = fbuf + (clst - base) * 4;
+			DWORD val = (clst + 1 == end) ? 0xFFFFFFFF : clst + 1;
+			st_dword(p, (val & 0x0FFFFFFF) | (ld_dword(p) & 0xF0000000));
+		}
+		if (disk_write(fs->pdrv, fbuf, sect, cnt) != RES_OK) return FR_DISK_ERR;
+		if (fs->n_fats == 2) disk_write(fs->pdrv, fbuf, sect + fs->fsize, cnt);
+		sect += cnt;
+	}
+
+	fs->winsect = 0xFFFFFFFF;	/* Window no longer reflects the FAT */
+
+	return FR_OK;
+}
 
 static FRESULT put_fat (	/* FR_OK(0):succeeded, !=0:error */
 	FATFS* fs,		/* Corresponding filesystem object */
@@ -4720,7 +4761,9 @@ DWORD *f_expand_cltbl (
 	 * Padding (DWORD)
 	 * (Cluster Offset (DWORD) + Sequential clusters (DWORD)) * Fragments
 	 */
-	if (fp->flag & FA_WRITE) f_lseek(fp, ofs);	/* Expand file if write is enabled */
+	if (fp->flag & FA_WRITE) {	/* Expand file if write is enabled */
+		if (!ofs || fp->obj.objsize || f_expand(fp, ofs, 1) != FR_OK) f_lseek(fp, ofs);
+	}
 	if (!fp->cltbl) {	/* Allocate memory for cluster link table */
 		fp->cltbl = (DWORD *)ff_memalloc(tblsz);
 		if (!fp->cltbl) return (void *)0;
@@ -5018,24 +5061,25 @@ FRESULT f_getfree (
 					} while (clst);
 				} else
 #endif
-				{	/* FAT16/32: Scan WORD/DWORD FAT entries */
+				{	/* FAT16/32: Scan WORD/DWORD FAT entries in large chunks */
+					BYTE *fbuf = (BYTE *)SDXC_BUF_ALIGNED;
+					UINT esz = (fs->fs_type == FS_FAT16) ? 2 : 4;
+					DWORD fsect = (fs->n_fatent * esz + SS(fs) - 1) / SS(fs);
 					clst = fs->n_fatent;	/* Number of entries */
 					sect = fs->fatbase;		/* Top of the FAT */
-					i = 0;					/* Offset in the sector */
-					do {	/* Counts numbuer of entries with zero in the FAT */
-						if (i == 0) {
-							res = move_window(fs, sect++);
-							if (res != FR_OK) break;
+					while (clst && fsect) {
+						DWORD cnt = MIN(fsect, FF_GETFREE_CHUNK_SECTORS);
+						if (disk_read(fs->pdrv, fbuf, sect, cnt) != RES_OK) { res = FR_DISK_ERR; break; }
+						sect += cnt;
+						fsect -= cnt;
+						for (i = 0; i < cnt * SS(fs) && clst; i += esz, clst--) {
+							if (esz == 2) {
+								if (ld_word(fbuf + i) == 0) nfree++;
+							} else {
+								if ((ld_dword(fbuf + i) & 0x0FFFFFFF) == 0) nfree++;
+							}
 						}
-						if (fs->fs_type == FS_FAT16) {
-							if (ld_word(fs->win + i) == 0) nfree++;
-							i += 2;
-						} else {
-							if ((ld_dword(fs->win + i) & 0x0FFFFFFF) == 0) nfree++;
-							i += 4;
-						}
-						i %= SS(fs);
-					} while (--clst);
+					}
 				}
 			}
 			*nclst = nfree;			/* Return the free clusters */
@@ -5754,10 +5798,15 @@ FRESULT f_expand (
 		}
 		if (res == FR_OK) {	/* A contiguous free area is found */
 			if (opt) {		/* Allocate it now */
-				for (clst = scl, n = tcl; n; clst++, n--) {	/* Create a cluster chain on the FAT */
-					res = put_fat(fs, clst, (n == 1) ? 0xFFFFFFFF : clst + 1);
-					if (res != FR_OK) break;
-					lclst = clst;
+				if (fs->fs_type == FS_FAT32) {
+					res = put_chain_fat32(fs, scl, tcl);
+					if (res == FR_OK) lclst = scl + tcl - 1;
+				} else {
+					for (clst = scl, n = tcl; n; clst++, n--) {	/* Create a cluster chain on the FAT */
+						res = put_fat(fs, clst, (n == 1) ? 0xFFFFFFFF : clst + 1);
+						if (res != FR_OK) break;
+						lclst = clst;
+					}
 				}
 			} else {		/* Set it as suggested point for next allocation */
 				lclst = scl - 1;
