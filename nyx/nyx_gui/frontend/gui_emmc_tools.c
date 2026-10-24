@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -146,11 +147,31 @@ static void _create_window_backup_restore(emmcPartType_t type, const char* win_l
 	lv_obj_set_opa_scale_enable(label_pct, true);
 	emmc_tool_gui_ctxt.label_pct = label_pct;
 
+	lv_obj_t *bar_verify = lv_bar_create(h1, NULL);
+	lv_obj_set_size(bar_verify, LV_DPI * 38 / 10, LV_DPI / 5);
+	lv_bar_set_range(bar_verify, 0, 100);
+	lv_bar_set_value(bar_verify, 0);
+	lv_bar_set_style(bar_verify, LV_BAR_STYLE_BG, &bar_teal_bg);
+	lv_bar_set_style(bar_verify, LV_BAR_STYLE_INDIC, &bar_teal_ind);
+	lv_obj_align(bar_verify, bar, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 10);
+	lv_obj_set_opa_scale(bar_verify, LV_OPA_0);
+	lv_obj_set_opa_scale_enable(bar_verify, true);
+	emmc_tool_gui_ctxt.bar_verify = bar_verify;
+
+	lv_obj_t *label_rate = lv_label_create(h1, NULL);
+	lv_label_set_recolor(label_rate, true);
+	lv_label_set_static_text(label_rate, "");
+	lv_obj_set_style(label_rate, lv_theme_get_current()->label.prim);
+	lv_obj_align(label_rate, bar_verify, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 10);
+	lv_obj_set_opa_scale(label_rate, LV_OPA_0);
+	lv_obj_set_opa_scale_enable(label_rate, true);
+	emmc_tool_gui_ctxt.label_rate = label_rate;
+
 	lv_obj_t *label_finish = lv_label_create(h1, NULL);
 	lv_label_set_recolor(label_finish, true);
 	lv_label_set_static_text(label_finish, "");
 	lv_obj_set_style(label_finish, lv_theme_get_current()->label.prim);
-	lv_obj_align(label_finish, bar, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI * 9 / 20);
+	lv_obj_align(label_finish, label_rate, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 10);
 	emmc_tool_gui_ctxt.label_finish = label_finish;
 
 	if (!emmc_btn_ctxt.restore)

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -24,6 +25,8 @@ typedef struct _emmc_tool_gui_t
 	lv_obj_t *label_log;
 	lv_obj_t *label_info;
 	lv_obj_t *label_pct;
+	lv_obj_t *label_rate;
+	lv_obj_t *bar_verify;
 	lv_obj_t *label_finish;
 	lv_obj_t *bar;
 	lv_style_t *bar_teal_bg;

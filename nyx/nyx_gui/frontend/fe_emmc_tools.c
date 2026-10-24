@@ -142,197 +142,83 @@ static void _update_filename(char *outFilename, u32 sdPathLen, u32 currPartIdx)
 		itoa(currPartIdx, &outFilename[sdPathLen], 10);
 }
 
-static int _emmc_sd_copy_verify(emmc_tool_gui_t *gui, sdmmc_storage_t *storage, u32 lba_curr, const char *outFilename, const emmc_part_t *part)
+static void _dump_hash_finish(bool *pending, u8 *hash)
+{
+	if (!*pending)
+		return;
+
+	se_sha_hash_256_finalize(hash);
+	*pending = false;
+}
+
+static int _dump_read_wait(sdmmc_storage_t *storage, bool *read_ahead)
+{
+	int res = 0;
+
+	if (!*read_ahead)
+		return 0;
+
+	while ((res = sdmmc_storage_read_poll(storage)) == SDMMC_ASYNC_PENDING)
+		;
+
+	*read_ahead = false;
+
+	return res;
+}
+
+static int _verify_chunk_hash(emmc_tool_gui_t *gui, FIL *hashFp, const u8 *hashes, u32 idx, const u8 *hash, u32 lba)
+{
+	static const char hexa[] = "0123456789abcdef";
+
+	if (memcmp(hash, hashes + idx * SE_SHA_256_SIZE, SE_SHA_256_SIZE))
+	{
+		s_printf(gui->txt_buf,
+			"\n#FF0000 SD & eMMC data (@LBA %08X) do not match!#\n"
+			"\n#FF0000 Verification failed..#\n",
+			lba);
+		lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
+		manual_system_maintenance(true);
+
+		return 1;
+	}
+
+	if (n_cfg.verification == 3)
+	{
+		char hashStr[SE_SHA_256_SIZE * 2 + 1];
+		char *hashStrPtr = hashStr;
+		for (int i = 0; i < SE_SHA_256_SIZE; i++)
+		{
+			*(hashStrPtr++) = hexa[hash[i] >> 4];
+			*(hashStrPtr++) = hexa[hash[i] & 0x0F];
+		}
+		hashStr[SE_SHA_256_SIZE * 2] = '\0';
+
+		f_puts(hashStr, hashFp);
+		f_puts("\n", hashFp);
+	}
+
+	return 0;
+}
+
+static int _emmc_sd_copy_verify(emmc_tool_gui_t *gui, sdmmc_storage_t *storage, u32 lba_curr, const char *outFilename, const emmc_part_t *part, const u8 *hashes, bool from_emmc)
 {
 	FIL fp;
 	FIL hashFp;
-	u8 sparseShouldVerify = 4;
-	u32 prevPct = 200;
-	u32 sdFileSector = 0;
-	int res = 0;
-	static const char hexa[] = "0123456789abcdef";
+	u8 *bufs[2] = { (u8 *)EMMC_BUF_ALIGNED, (u8 *)EMMC_BUF_ALIGNED + NUM_SECTORS_PER_ITER * EMMC_BLOCKSIZE };
+	u8 hash[SE_SHA_256_SIZE];
 	DWORD *clmt = NULL;
+	u32 prevPct = 200;
+	u32 pct = 0;
+	u32 buf_idx = 0;
+	u32 hash_idx = 0;
+	bool read_ahead = false;
+	bool hash_pending = false;
+	u64 rd_ms = 0;
+	u64 read_bytes = 0;
+	u32 emmc_rate = 0;
+	int res = 0;
 
-	u8 hashEm[SE_SHA_256_SIZE];
-	u8 hashSd[SE_SHA_256_SIZE];
-
-	if (f_open(&fp, outFilename, FA_READ) == FR_OK)
-	{
-		if (n_cfg.verification == 3)
-		{
-			char hashFilename[HASH_FILENAME_SZ];
-			strncpy(hashFilename, outFilename, OUT_FILENAME_SZ - 1);
-			strcat(hashFilename, ".sha256sums");
-
-			res = f_open(&hashFp, hashFilename, FA_CREATE_ALWAYS | FA_WRITE);
-			if (res)
-			{
-				f_close(&fp);
-
-				s_printf(gui->txt_buf,
-						"\n#FF0000 Hash file could not be written (error %d)!#\n"
-						"#FF0000 Aborting..#\n", res);
-				lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
-				manual_system_maintenance(true);
-
-				return VERIF_STATUS_ERROR;
-			}
-
-			char chunkSizeAscii[10];
-			itoa(NUM_SECTORS_PER_ITER * EMMC_BLOCKSIZE, chunkSizeAscii, 10);
-			chunkSizeAscii[9] = '\0';
-
-			f_puts("# chunksize: ", &hashFp);
-			f_puts(chunkSizeAscii, &hashFp);
-			f_puts("\n", &hashFp);
-		}
-
-		u32 totalSectorsVer = (u32)((u64)f_size(&fp) >> (u64)9);
-
-		u8 *bufEm = (u8 *)EMMC_BUF_ALIGNED;
-		u8 *bufSd = (u8 *)SDXC_BUF_ALIGNED;
-
-		u32 pct = (u64)((u64)(lba_curr - part->lba_start) * 100u) / (u64)(part->lba_end - part->lba_start);
-		lv_bar_set_value(gui->bar, pct);
-		lv_bar_set_style(gui->bar, LV_BAR_STYLE_BG, gui->bar_teal_bg);
-		lv_bar_set_style(gui->bar, LV_BAR_STYLE_INDIC, gui->bar_teal_ind);
-		s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
-		lv_label_set_text(gui->label_pct, gui->txt_buf);
-		manual_system_maintenance(true);
-
-		clmt = f_expand_cltbl(&fp, SZ_4M, 0);
-
-		u32 num = 0;
-		while (totalSectorsVer > 0)
-		{
-			num = MIN(totalSectorsVer, NUM_SECTORS_PER_ITER);
-
-			// Check every time or every 4.
-			// Every 4 protects from fake sd, sector corruption and frequent I/O corruption.
-			// Full provides all that, plus protection from extremely rare I/O corruption.
-			if ((n_cfg.verification >= 2) || !(sparseShouldVerify % 4))
-			{
-				if (sdmmc_storage_read(storage, lba_curr, num, bufEm))
-				{
-					s_printf(gui->txt_buf,
-						"\n#FF0000 Failed to read %d blocks (@LBA %08X),#\n"
-						"#FF0000 from eMMC! Verification failed..#\n",
-						num, lba_curr);
-					lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
-					manual_system_maintenance(true);
-
-					free(clmt);
-					f_close(&fp);
-					if (n_cfg.verification == 3)
-						f_close(&hashFp);
-
-					return VERIF_STATUS_ERROR;
-				}
-				manual_system_maintenance(false);
-
-				se_sha_hash_256_async(hashEm, bufEm, num << 9);
-
-				f_lseek(&fp, (u64)sdFileSector << (u64)9);
-				if (f_read_fast(&fp, bufSd, num << 9))
-				{
-					s_printf(gui->txt_buf,
-						"\n#FF0000 Failed to read %d blocks (@LBA %08X),#\n"
-						"#FF0000 from SD card! Verification failed..#\n",
-						num, lba_curr);
-					lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
-					manual_system_maintenance(true);
-
-					free(clmt);
-					f_close(&fp);
-					if (n_cfg.verification == 3)
-						f_close(&hashFp);
-
-					return VERIF_STATUS_ERROR;
-				}
-				manual_system_maintenance(false);
-				se_sha_hash_256_finalize(hashEm);
-				se_sha_hash_256_oneshot(hashSd, bufSd, num << 9);
-				res = memcmp(hashEm, hashSd, SE_SHA_256_SIZE / 2);
-
-				if (res)
-				{
-					s_printf(gui->txt_buf,
-						"\n#FF0000 SD & eMMC data (@LBA %08X) do not match!#\n"
-						"\n#FF0000 Verification failed..#\n",
-						lba_curr);
-					lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
-					manual_system_maintenance(true);
-
-					free(clmt);
-					f_close(&fp);
-					if (n_cfg.verification == 3)
-						f_close(&hashFp);
-
-					return VERIF_STATUS_ERROR;
-				}
-
-				if (n_cfg.verification == 3)
-				{
-					// Transform computed hash to readable hexadecimal
-					char hashStr[SE_SHA_256_SIZE * 2 + 1];
-					char *hashStrPtr = hashStr;
-					for (int i = 0; i < SE_SHA_256_SIZE; i++)
-					{
-						*(hashStrPtr++) = hexa[hashSd[i] >> 4];
-						*(hashStrPtr++) = hexa[hashSd[i] & 0x0F];
-					}
-					hashStr[SE_SHA_256_SIZE * 2] = '\0';
-
-					f_puts(hashStr, &hashFp);
-					f_puts("\n", &hashFp);
-				}
-			}
-
-			pct = (u64)((u64)(lba_curr - part->lba_start) * 100u) / (u64)(part->lba_end - part->lba_start);
-			if (pct != prevPct)
-			{
-				lv_bar_set_value(gui->bar, pct);
-				s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
-				lv_label_set_text(gui->label_pct, gui->txt_buf);
-				manual_system_maintenance(true);
-				prevPct = pct;
-			}
-
-			manual_system_maintenance(false);
-
-			lba_curr += num;
-			totalSectorsVer -= num;
-			sdFileSector += num;
-			sparseShouldVerify++;
-
-			// Check for cancellation combo.
-			if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
-			{
-				strcpy(gui->txt_buf, "#FFDD00 Verification was cancelled!#\n");
-				lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
-				manual_system_maintenance(true);
-
-				msleep(1000);
-
-				free(clmt);
-				f_close(&fp);
-				f_close(&hashFp);
-
-				return VERIF_STATUS_ABORT;
-			}
-		}
-		free(clmt);
-		f_close(&fp);
-		f_close(&hashFp);
-
-		lv_bar_set_value(gui->bar, pct);
-		s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
-		lv_label_set_text(gui->label_pct, gui->txt_buf);
-		manual_system_maintenance(true);
-
-		return VERIF_STATUS_OK;
-	}
-	else
+	if (f_open(&fp, outFilename, FA_READ) != FR_OK)
 	{
 		strcpy(gui->txt_buf, "\n#FFDD00 File not found or could not be loaded!#\n#FFDD00 Verification failed..#\n");
 		lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
@@ -340,9 +226,170 @@ static int _emmc_sd_copy_verify(emmc_tool_gui_t *gui, sdmmc_storage_t *storage, 
 
 		return VERIF_STATUS_ERROR;
 	}
+
+	if (n_cfg.verification == 3)
+	{
+		char hashFilename[HASH_FILENAME_SZ];
+		strncpy(hashFilename, outFilename, OUT_FILENAME_SZ - 1);
+		strcat(hashFilename, ".sha256sums");
+
+		res = f_open(&hashFp, hashFilename, FA_CREATE_ALWAYS | FA_WRITE);
+		if (res)
+		{
+			f_close(&fp);
+
+			s_printf(gui->txt_buf,
+					"\n#FF0000 Hash file could not be written (error %d)!#\n"
+					"#FF0000 Aborting..#\n", res);
+			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
+			manual_system_maintenance(true);
+
+			return VERIF_STATUS_ERROR;
+		}
+
+		char chunkSizeAscii[10];
+		itoa(NUM_SECTORS_PER_ITER * EMMC_BLOCKSIZE, chunkSizeAscii, 10);
+		chunkSizeAscii[9] = '\0';
+
+		f_puts("# chunksize: ", &hashFp);
+		f_puts(chunkSizeAscii, &hashFp);
+		f_puts("\n", &hashFp);
+	}
+
+	u32 totalSectorsVer = (u32)(f_size(&fp) >> (u64)9);
+	u32 chunks = (totalSectorsVer + NUM_SECTORS_PER_ITER - 1) / NUM_SECTORS_PER_ITER;
+	u32 step = (n_cfg.verification >= 2) ? 1 : 4;
+
+	lv_bar_set_value(gui->bar_verify, 0);
+	lv_obj_set_opa_scale(gui->bar_verify, LV_OPA_COVER);
+	manual_system_maintenance(true);
+
+	if (!from_emmc)
+		clmt = f_expand_cltbl(&fp, SZ_4M, 0);
+
+	for (u32 i = 0; i < chunks; i += step)
+	{
+		u32 lba = lba_curr + i * NUM_SECTORS_PER_ITER;
+		u32 num = MIN(totalSectorsVer - i * NUM_SECTORS_PER_ITER, NUM_SECTORS_PER_ITER);
+		u8 *buf = bufs[buf_idx];
+
+		bool sync_read = !read_ahead;
+		u32 t_read = get_tmr_us();
+		if (!from_emmc)
+		{
+			f_lseek(&fp, (u64)i * NUM_SECTORS_PER_ITER << (u64)9);
+			res = f_read_fast(&fp, buf, num << 9);
+		}
+		else if (read_ahead)
+			res = _dump_read_wait(storage, &read_ahead);
+		else
+			res = sdmmc_storage_read(storage, lba, num, buf);
+		t_read = get_tmr_us() - t_read;
+		rd_ms      += t_read / 1000;
+		read_bytes += num << 9;
+		if (from_emmc && !res && t_read && sync_read)
+			emmc_rate = (num * EMMC_BLOCKSIZE) / t_read;
+
+		if (res)
+		{
+			s_printf(gui->txt_buf,
+				"\n#FF0000 Failed to read %d blocks (@LBA %08X),#\n"
+				"#FF0000 from %s! Verification failed..#\n",
+				num, lba, from_emmc ? "eMMC" : "SD card");
+			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
+			manual_system_maintenance(true);
+
+			goto fail;
+		}
+		manual_system_maintenance(false);
+
+		if (hash_pending)
+		{
+			se_sha_hash_256_finalize(hash);
+			hash_pending = false;
+			if (_verify_chunk_hash(gui, &hashFp, hashes, hash_idx, hash, lba_curr + hash_idx * NUM_SECTORS_PER_ITER))
+				goto fail;
+		}
+
+		if (from_emmc && i + step < chunks)
+		{
+			u32 next = i + step;
+			u32 next_num = MIN(totalSectorsVer - next * NUM_SECTORS_PER_ITER, NUM_SECTORS_PER_ITER);
+			read_ahead = !sdmmc_storage_read_start(storage, lba_curr + next * NUM_SECTORS_PER_ITER, next_num, bufs[buf_idx ^ 1]);
+		}
+
+		se_sha_hash_256_async(hash, buf, num << 9);
+		hash_pending = true;
+		hash_idx = i;
+		buf_idx ^= 1;
+
+		pct = (u64)(i + 1) * 100u / (u64)chunks;
+		if (pct != prevPct)
+		{
+			u32 sd_rate = rd_ms ? (u32)(read_bytes / rd_ms / 1000) : 0;
+			lv_bar_set_value(gui->bar_verify, pct);
+			if (from_emmc)
+				s_printf(gui->txt_buf, "Verifying %d%%  eMMC %d MB/s", pct, emmc_rate);
+			else
+				s_printf(gui->txt_buf, "Verifying %d%%  SD %d MB/s", pct, sd_rate);
+			lv_label_set_text(gui->label_rate, gui->txt_buf);
+			manual_system_maintenance(true);
+			prevPct = pct;
+		}
+
+		// Check for cancellation combo.
+		if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+		{
+			strcpy(gui->txt_buf, "#FFDD00 Verification was cancelled!#\n");
+			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
+			manual_system_maintenance(true);
+
+			msleep(1000);
+
+			se_sha_hash_256_finalize(hash);
+			_dump_read_wait(storage, &read_ahead);
+			free(clmt);
+			f_close(&fp);
+			if (n_cfg.verification == 3)
+				f_close(&hashFp);
+
+			return VERIF_STATUS_ABORT;
+		}
+	}
+
+	if (hash_pending)
+	{
+		se_sha_hash_256_finalize(hash);
+		hash_pending = false;
+		if (_verify_chunk_hash(gui, &hashFp, hashes, hash_idx, hash, lba_curr + hash_idx * NUM_SECTORS_PER_ITER))
+			goto fail;
+	}
+
+	free(clmt);
+	f_close(&fp);
+	if (n_cfg.verification == 3)
+		f_close(&hashFp);
+
+	lv_bar_set_value(gui->bar_verify, 100);
+	manual_system_maintenance(true);
+
+	return VERIF_STATUS_OK;
+
+fail:
+	if (hash_pending)
+		se_sha_hash_256_finalize(hash);
+	_dump_read_wait(storage, &read_ahead);
+	free(clmt);
+	f_close(&fp);
+	if (n_cfg.verification == 3)
+		f_close(&hashFp);
+
+	return VERIF_STATUS_ERROR;
 }
 
+
 bool partial_sd_full_unmount = false;
+
 
 static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part, sdmmc_storage_t *storage, emmc_part_t *part)
 {
@@ -506,7 +553,13 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 		return 1;
 	}
 
-	u8 *buf = (u8 *)MIXD_BUF_ALIGNED;
+	u8 *bufs[2] = { (u8 *)MIXD_BUF_ALIGNED, (u8 *)MIXD_BUF_ALIGNED + NUM_SECTORS_PER_ITER * EMMC_BLOCKSIZE };
+	u8 *buf = bufs[0];
+	u32 buf_idx = 0;
+	bool read_ahead = false;
+	bool hash_pending = false;
+	u8 *hashes = malloc(((part->lba_end - part->lba_start) / NUM_SECTORS_PER_ITER + 1) * SE_SHA_256_SIZE);
+	u8 *hash_cur = hashes;
 
 	u32 lba_curr = part->lba_start;
 	u32 lbaStartPart = part->lba_start;
@@ -530,13 +583,19 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 
 	u32 num = 0;
 	u32 pct = 0;
+	u64 wr_ms = 0;
+	u64 done_bytes = 0;
+	u32 emmc_rate = 0;
 
 	lv_obj_set_opa_scale(gui->bar, LV_OPA_COVER);
 	lv_obj_set_opa_scale(gui->label_pct, LV_OPA_COVER);
+	lv_obj_set_opa_scale(gui->label_rate, LV_OPA_COVER);
 	while (totalSectors > 0)
 	{
 		if (numSplitParts != 0 && bytesWritten >= multipartSplitSize)
 		{
+			_dump_read_wait(storage, &read_ahead);
+			_dump_hash_finish(&hash_pending, hash_cur);
 			f_close(&fp);
 			free(clmt);
 			memset(&fp, 0, sizeof(fp));
@@ -545,7 +604,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 			if (verification && !gui->raw_emummc)
 			{
 				// Verify part.
-				res = _emmc_sd_copy_verify(gui, storage, lbaStartPart, outFilename, part);
+				res = _emmc_sd_copy_verify(gui, storage, lbaStartPart, outFilename, part,
+					hashes + ((lbaStartPart - part->lba_start) / NUM_SECTORS_PER_ITER) * SE_SHA_256_SIZE, false);
 				switch (res)
 				{
 				case VERIF_STATUS_OK:
@@ -554,6 +614,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 					strcpy(gui->txt_buf, "\n#FFDD00 Please try again...#\n");
 					lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 					manual_system_maintenance(true);
+					_dump_hash_finish(&hash_pending, hash_cur);
+					free(hashes);
 					return 1;
 				case VERIF_STATUS_ABORT:
 					verification = 0;
@@ -581,6 +643,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 					lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 					manual_system_maintenance(true);
 
+					_dump_hash_finish(&hash_pending, hash_cur);
+					free(hashes);
 					return 1;
 				}
 
@@ -597,6 +661,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 
 					partial_sd_full_unmount = true;
 
+					_dump_hash_finish(&hash_pending, hash_cur);
+					free(hashes);
 					return 0;
 				}
 			}
@@ -616,6 +682,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 				lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 				manual_system_maintenance(true);
 
+				_dump_hash_finish(&hash_pending, hash_cur);
+				free(hashes);
 				return 1;
 			}
 
@@ -629,10 +697,19 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 		num = MIN(totalSectors, NUM_SECTORS_PER_ITER);
 
 		int res_read;
-		if (!gui->raw_emummc)
-			res_read = sdmmc_storage_read(storage, lba_curr, num, buf);
+		if (read_ahead)
+			res_read = _dump_read_wait(storage, &read_ahead);
 		else
-			res_read = sdmmc_storage_read(&sd_storage, lba_curr + sd_sector_off, num, buf);
+		{
+			u32 t_read = get_tmr_us();
+			if (!gui->raw_emummc)
+				res_read = sdmmc_storage_read(storage, lba_curr, num, buf);
+			else
+				res_read = sdmmc_storage_read(&sd_storage, lba_curr + sd_sector_off, num, buf);
+			t_read = get_tmr_us() - t_read;
+			if (!res_read && t_read)
+				emmc_rate = (num * EMMC_BLOCKSIZE) / t_read;
+		}
 
 		while (res_read)
 		{
@@ -664,6 +741,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 				free(clmt);
 				f_unlink(outFilename);
 
+				_dump_hash_finish(&hash_pending, hash_cur);
+				free(hashes);
 				return 1;
 			}
 			else
@@ -680,7 +759,20 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 			manual_system_maintenance(false);
 		}
 
+		_dump_hash_finish(&hash_pending, hash_cur);
+
+		u32 next_num = MIN(totalSectors - num, NUM_SECTORS_PER_ITER);
+		if (!gui->raw_emummc && next_num)
+			read_ahead = !sdmmc_storage_read_start(storage, lba_curr + num, next_num, bufs[buf_idx ^ 1]);
+
+		hash_cur = hashes + ((lba_curr - part->lba_start) / NUM_SECTORS_PER_ITER) * SE_SHA_256_SIZE;
+		se_sha_hash_256_async(hash_cur, buf, EMMC_BLOCKSIZE * num);
+		hash_pending = true;
+
+		u32 t_write = get_tmr_ms();
 		res = f_write_fast(&fp, buf, EMMC_BLOCKSIZE * num);
+		wr_ms      += get_tmr_ms() - t_write;
+		done_bytes += EMMC_BLOCKSIZE * num;
 
 		if (res)
 		{
@@ -688,10 +780,13 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 			manual_system_maintenance(true);
 
+			_dump_read_wait(storage, &read_ahead);
 			f_close(&fp);
 			free(clmt);
 			f_unlink(outFilename);
 
+			_dump_hash_finish(&hash_pending, hash_cur);
+			free(hashes);
 			return 1;
 		}
 
@@ -700,9 +795,12 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 		pct = (u64)(lba_curr - part->lba_start) * 100u / (u64)(lba_end - part->lba_start);
 		if (pct != prevPct)
 		{
+			u32 sd_rate = wr_ms ? (u32)(done_bytes / wr_ms / 1000) : 0;
 			lv_bar_set_value(gui->bar, pct);
 			s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
 			lv_label_set_text(gui->label_pct, gui->txt_buf);
+			s_printf(gui->txt_buf, "eMMC %d MB/s  SD %d MB/s", emmc_rate, sd_rate);
+			lv_label_set_text(gui->label_rate, gui->txt_buf);
 			manual_system_maintenance(true);
 			prevPct = pct;
 		}
@@ -710,6 +808,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 		lba_curr += num;
 		totalSectors -= num;
 		bytesWritten += num * EMMC_BLOCKSIZE;
+		buf_idx ^= 1;
+		buf = bufs[buf_idx];
 
 		// Force a flush after a lot of data if not splitting.
 		if (numSplitParts == 0 && bytesWritten >= multipartSplitSize)
@@ -727,13 +827,18 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 
 			msleep(1500);
 
+			_dump_read_wait(storage, &read_ahead);
 			f_close(&fp);
 			free(clmt);
 			f_unlink(outFilename);
 
+			_dump_hash_finish(&hash_pending, hash_cur);
+			free(hashes);
 			return 1;
 		}
 	}
+	_dump_read_wait(storage, &read_ahead);
+	_dump_hash_finish(&hash_pending, hash_cur);
 	lv_bar_set_value(gui->bar, 100);
 	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 100%");
 	manual_system_maintenance(true);
@@ -745,12 +850,14 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 	if (verification && !gui->raw_emummc)
 	{
 		// Verify last part or single file backup.
-		if (_emmc_sd_copy_verify(gui, storage, lbaStartPart, outFilename, part) == VERIF_STATUS_ERROR)
+		if (_emmc_sd_copy_verify(gui, storage, lbaStartPart, outFilename, part, hashes + ((lbaStartPart - part->lba_start) / NUM_SECTORS_PER_ITER) * SE_SHA_256_SIZE, false) == VERIF_STATUS_ERROR)
 		{
 			strcpy(gui->txt_buf, "\n#FFDD00 Please try again...#\n");
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 			manual_system_maintenance(true);
 
+			_dump_hash_finish(&hash_pending, hash_cur);
+			free(hashes);
 			return 1;
 		}
 		lv_bar_set_value(gui->bar, 100);
@@ -770,6 +877,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 		partial_sd_full_unmount = true;
 	}
 
+	_dump_hash_finish(&hash_pending, hash_cur);
+	free(hashes);
 	return 0;
 }
 
@@ -795,6 +904,9 @@ void dump_emmc_selected(emmcPartType_t dumpType, emmc_tool_gui_t *gui)
 
 	// Get SD Card free space for Partial Backup.
 	f_getfree("", &sd_fs.free_clst, NULL);
+
+	sd_storage_cache_enable(&sd_storage, true, (u8 *)SDXC_BUF_ALIGNED);
+	se_mem_prefetch(true);
 
 	if (emmc_initialize(false))
 	{
@@ -957,6 +1069,8 @@ void dump_emmc_selected(emmcPartType_t dumpType, emmc_tool_gui_t *gui)
 	lv_label_set_text(gui->label_finish, txt_buf);
 
 out:
+	sd_storage_cache_enable(&sd_storage, false, (u8 *)SDXC_BUF_ALIGNED);
+	se_mem_prefetch(false);
 	free(txt_buf);
 	free(gui->base_path);
 	if (!partial_sd_full_unmount)
@@ -966,6 +1080,21 @@ out:
 		partial_sd_full_unmount = false;
 		sd_end();
 	}
+}
+
+static int _restore_write_wait(sdmmc_storage_t *storage, bool *write_ahead)
+{
+	int res = 0;
+
+	if (!*write_ahead)
+		return 0;
+
+	while ((res = sdmmc_storage_write_poll(storage)) == SDMMC_ASYNC_PENDING)
+		;
+
+	*write_ahead = false;
+
+	return res;
 }
 
 static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part, sdmmc_storage_t *storage, emmc_part_t *part, bool allow_multi_part)
@@ -1197,7 +1326,17 @@ multipart_not_allowed:
 		manual_system_maintenance(true);
 	}
 
-	u8 *buf = (u8 *)MIXD_BUF_ALIGNED;
+	u8 *bufs[2] = { (u8 *)MIXD_BUF_ALIGNED, (u8 *)MIXD_BUF_ALIGNED + NUM_SECTORS_PER_ITER * EMMC_BLOCKSIZE };
+	u8 *buf = bufs[0];
+	u32 buf_idx = 0;
+	bool write_ahead = false;
+	u32 wa_lba = 0, wa_num = 0;
+	u8 *wa_buf = buf;
+	u64 rd_ms = 0;
+	u64 read_bytes = 0;
+	bool hash_pending = false;
+	u8 *hashes = malloc(((part->lba_end - part->lba_start) / NUM_SECTORS_PER_ITER + 1) * SE_SHA_256_SIZE);
+	u8 *hash_cur = hashes;
 
 	u32 lba_curr = part->lba_start;
 	u32 bytesWritten = 0;
@@ -1222,6 +1361,8 @@ multipart_not_allowed:
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 			manual_system_maintenance(true);
 
+			_dump_hash_finish(&hash_pending, hash_cur);
+			free(hashes);
 			return 1;
 		}
 		sd_sector_off = sector_start + (0x2000 * active_part);
@@ -1229,11 +1370,29 @@ multipart_not_allowed:
 
 	lv_obj_set_opa_scale(gui->bar, LV_OPA_COVER);
 	lv_obj_set_opa_scale(gui->label_pct, LV_OPA_COVER);
+	lv_obj_set_opa_scale(gui->label_rate, LV_OPA_COVER);
 	while (totalSectors > 0)
 	{
 		// If we have more than one part, check the size for the split parts and make sure that the bytes written is not more than that.
 		if (numSplitParts != 0 && bytesWritten >= fileSize)
 		{
+			res = _restore_write_wait(storage, &write_ahead);
+			if (res)
+			{
+				s_printf(gui->txt_buf,
+					"\n#FF0000 Error writing %d blocks @ LBA %08X,#\n"
+					"#FF0000 This device may be in an inoperative state!#\n"
+					"#FFDD00 Please try again now!#\n", wa_num, wa_lba);
+				lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
+				manual_system_maintenance(true);
+
+				f_close(&fp);
+				free(clmt);
+				_dump_hash_finish(&hash_pending, hash_cur);
+				free(hashes);
+				return 1;
+			}
+
 			// If we have more bytes written then close the file pointer and increase the part index we are using
 			f_close(&fp);
 			free(clmt);
@@ -1243,7 +1402,8 @@ multipart_not_allowed:
 			if (verification && !gui->raw_emummc)
 			{
 				// Verify part.
-				res = _emmc_sd_copy_verify(gui, storage, lbaStartPart, outFilename, part);
+				res = _emmc_sd_copy_verify(gui, storage, lbaStartPart, outFilename, part,
+					hashes + ((lbaStartPart - part->lba_start) / NUM_SECTORS_PER_ITER) * SE_SHA_256_SIZE, true);
 				switch (res)
 				{
 				case VERIF_STATUS_OK:
@@ -1252,6 +1412,8 @@ multipart_not_allowed:
 					strcpy(gui->txt_buf, "\n#FFDD00 Please try again...#\n");
 					lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 					manual_system_maintenance(true);
+					_dump_hash_finish(&hash_pending, hash_cur);
+					free(hashes);
 					return 1;
 				case VERIF_STATUS_ABORT:
 					verification = 0;
@@ -1281,6 +1443,8 @@ multipart_not_allowed:
 				lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 				manual_system_maintenance(true);
 
+				_dump_hash_finish(&hash_pending, hash_cur);
+				free(hashes);
 				return 1;
 			}
 			fileSize = f_size(&fp);
@@ -1291,7 +1455,10 @@ multipart_not_allowed:
 		retryCount = 0;
 		num = MIN(totalSectors, NUM_SECTORS_PER_ITER);
 
+		u32 t_read = get_tmr_ms();
 		res = f_read_fast(&fp, buf, num << 9);
+		rd_ms      += get_tmr_ms() - t_read;
+		read_bytes += num << 9;
 		manual_system_maintenance(false);
 
 		if (res)
@@ -1303,14 +1470,34 @@ multipart_not_allowed:
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 			manual_system_maintenance(true);
 
+			_restore_write_wait(storage, &write_ahead);
 			f_close(&fp);
 			free(clmt);
+			_dump_hash_finish(&hash_pending, hash_cur);
+			free(hashes);
 			return 1;
 		}
-		if (!gui->raw_emummc)
-			res = sdmmc_storage_write(storage, lba_curr, num, buf);
-		else
-			res = sdmmc_storage_write(&sd_storage, lba_curr + sd_sector_off, num, buf);
+
+		res = _restore_write_wait(storage, &write_ahead);
+		_dump_hash_finish(&hash_pending, hash_cur);
+		if (!res)
+		{
+			wa_lba = lba_curr;
+			wa_num = num;
+			wa_buf = buf;
+			if (!gui->raw_emummc)
+			{
+				write_ahead = !sdmmc_storage_write_start(storage, lba_curr, num, buf);
+				if (!write_ahead)
+					res = sdmmc_storage_write(storage, lba_curr, num, buf);
+			}
+			else
+				res = sdmmc_storage_write(&sd_storage, lba_curr + sd_sector_off, num, buf);
+
+			hash_cur = hashes + ((lba_curr - part->lba_start) / NUM_SECTORS_PER_ITER) * SE_SHA_256_SIZE;
+			se_sha_hash_256_async(hash_cur, buf, num << 9);
+			hash_pending = true;
+		}
 
 		manual_system_maintenance(false);
 
@@ -1319,7 +1506,7 @@ multipart_not_allowed:
 			s_printf(gui->txt_buf,
 				"\n#FFDD00 Error writing %d blocks @ LBA %08X,#\n"
 				"#FFDD00 from eMMC (try %d). #",
-				num, lba_curr, ++retryCount);
+				wa_num, wa_lba, ++retryCount);
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 			manual_system_maintenance(true);
 
@@ -1334,6 +1521,8 @@ multipart_not_allowed:
 
 				f_close(&fp);
 				free(clmt);
+				_dump_hash_finish(&hash_pending, hash_cur);
+				free(hashes);
 				return 1;
 			}
 			else
@@ -1343,17 +1532,28 @@ multipart_not_allowed:
 				manual_system_maintenance(true);
 			}
 			if (!gui->raw_emummc)
-				res = sdmmc_storage_write(storage, lba_curr, num, buf);
+				res = sdmmc_storage_write(storage, wa_lba, wa_num, wa_buf);
 			else
-				res = sdmmc_storage_write(&sd_storage, lba_curr + sd_sector_off, num, buf);
+				res = sdmmc_storage_write(&sd_storage, wa_lba + sd_sector_off, wa_num, wa_buf);
 			manual_system_maintenance(false);
+
+			if (!res && wa_buf != buf)
+			{
+				wa_lba = lba_curr;
+				wa_num = num;
+				wa_buf = buf;
+				res = sdmmc_storage_write(storage, lba_curr, num, buf);
+			}
 		}
 		pct = (u64)(lba_curr - part->lba_start) * 100u / (u64)(lba_end - part->lba_start);
 		if (pct != prevPct)
 		{
+			u32 sd_rate = rd_ms ? (u32)(read_bytes / rd_ms / 1000) : 0;
 			lv_bar_set_value(gui->bar, pct);
 			s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
 			lv_label_set_text(gui->label_pct, gui->txt_buf);
+			s_printf(gui->txt_buf, "SD %d MB/s", sd_rate);
+			lv_label_set_text(gui->label_rate, gui->txt_buf);
 			manual_system_maintenance(true);
 			prevPct = pct;
 		}
@@ -1361,6 +1561,25 @@ multipart_not_allowed:
 		lba_curr += num;
 		totalSectors -= num;
 		bytesWritten += num * EMMC_BLOCKSIZE;
+		buf_idx ^= 1;
+		buf = bufs[buf_idx];
+	}
+	res = _restore_write_wait(storage, &write_ahead);
+	_dump_hash_finish(&hash_pending, hash_cur);
+	if (res)
+	{
+		s_printf(gui->txt_buf,
+			"\n#FF0000 Error writing %d blocks @ LBA %08X,#\n"
+			"#FF0000 This device may be in an inoperative state!#\n"
+			"#FFDD00 Please try again now!#\n", wa_num, wa_lba);
+		lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
+		manual_system_maintenance(true);
+
+		f_close(&fp);
+		free(clmt);
+		_dump_hash_finish(&hash_pending, hash_cur);
+		free(hashes);
+		return 1;
 	}
 	lv_bar_set_value(gui->bar, 100);
 	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 100%");
@@ -1373,12 +1592,14 @@ multipart_not_allowed:
 	if (verification && !gui->raw_emummc)
 	{
 		// Verify restored data.
-		if (_emmc_sd_copy_verify(gui, storage, lbaStartPart, outFilename, part) == VERIF_STATUS_ERROR)
+		if (_emmc_sd_copy_verify(gui, storage, lbaStartPart, outFilename, part, hashes + ((lbaStartPart - part->lba_start) / NUM_SECTORS_PER_ITER) * SE_SHA_256_SIZE, true) == VERIF_STATUS_ERROR)
 		{
 			strcpy(gui->txt_buf, "\n#FFDD00 Please try again...#\n");
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 			manual_system_maintenance(true);
 
+			_dump_hash_finish(&hash_pending, hash_cur);
+			free(hashes);
 			return 1;
 		}
 		lv_bar_set_value(gui->bar, 100);
@@ -1403,6 +1624,8 @@ multipart_not_allowed:
 		save_emummc_cfg(part_idx, sector_start, sdPath);
 	}
 
+	_dump_hash_finish(&hash_pending, hash_cur);
+	free(hashes);
 	return 0;
 }
 
@@ -1483,6 +1706,8 @@ void restore_emmc_selected(emmcPartType_t restoreType, emmc_tool_gui_t *gui)
 		emmcsn_path_impl(sdPath, "/restore/emummc", "", &emmc_storage);
 	gui->base_path = (char *)malloc(strlen(sdPath) + 1);
 	strcpy(gui->base_path, sdPath);
+
+	se_mem_prefetch(true);
 
 	timer = get_tmr_s();
 	if (restoreType & PART_BOOT)
@@ -1616,6 +1841,7 @@ void restore_emmc_selected(emmcPartType_t restoreType, emmc_tool_gui_t *gui)
 	lv_label_set_text(gui->label_finish, txt_buf);
 
 out:
+	se_mem_prefetch(false);
 	free(txt_buf);
 	free(gui->base_path);
 	sd_unmount();
