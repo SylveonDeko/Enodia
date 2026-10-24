@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2025 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -20,6 +21,7 @@
 #include <storage/mmc_def.h>
 #include <storage/sdmmc.h>
 #include <gfx_utils.h>
+#include <memory_map.h>
 #include <power/max7762x.h>
 #include <soc/bpmp.h>
 #include <soc/clock.h>
@@ -899,7 +901,7 @@ static void _sdmmc_enable_interrupts(sdmmc_t *sdmmc)
 
 static void _sdmmc_mask_interrupts(sdmmc_t *sdmmc)
 {
-	sdmmc->regs->errintstsen &= ~SDHCI_ERR_INT_ALL_EXCEPT_ADMA_BUSPWR;
+	sdmmc->regs->errintstsen &= ~(SDHCI_ERR_INT_ALL_EXCEPT_ADMA_BUSPWR | SDHCI_ERR_INT_ADMA);
 	sdmmc->regs->norintstsen &= ~(SDHCI_INT_DMA_END | SDHCI_INT_DATA_END | SDHCI_INT_RESPONSE);
 }
 
@@ -1052,6 +1054,103 @@ static int _sdmmc_config_sdma(sdmmc_t *sdmmc, u32 *blkcnt_out, const sdmmc_req_t
 	return 0;
 }
 
+#define SDMMC_ADMA_DESC_LEN  0xF000
+#define SDMMC_ADMA_DESC_TRAN 0x21
+#define SDMMC_ADMA_DESC_END  0x02
+
+static int _sdmmc_config_adma(sdmmc_t *sdmmc, u32 *blkcnt_out, const sdmmc_req_t *request)
+{
+	if (!request->blksize || !request->num_sectors)
+		return 1;
+
+	u32 blkcnt = request->num_sectors;
+	if (blkcnt >= SDMMC_HMAX_BLOCKNUM)
+		blkcnt = SDMMC_HMAX_BLOCKNUM;
+	u32 addr = (u32)request->buf;
+
+	// Check alignment.
+	if (addr & 7)
+		return 1;
+
+	u32 table = SDMMC_ADMA_TABLE_ADDR + sdmmc->id * (SDMMC_ADMA_TABLE_SZ / 4);
+	u32 *desc = (u32 *)table;
+	u32 left  = blkcnt * request->blksize;
+	if (((left + SDMMC_ADMA_DESC_LEN - 1) / SDMMC_ADMA_DESC_LEN) * 16 > SDMMC_ADMA_TABLE_SZ / 4)
+		return 1;
+
+	while (left)
+	{
+		u32 len = MIN(left, SDMMC_ADMA_DESC_LEN);
+		left -= len;
+
+		desc[0] = SDMMC_ADMA_DESC_TRAN | (left ? 0 : SDMMC_ADMA_DESC_END) | (len << 16);
+		desc[1] = addr;
+		desc[2] = 0;
+		desc[3] = 0;
+
+		addr += len;
+		desc += 4;
+	}
+
+	sdmmc->regs->admaaddr    = table;
+	sdmmc->regs->admaaddr_hi = 0;
+
+	sdmmc->regs->blksize = request->blksize;
+	sdmmc->regs->blkcnt  = blkcnt;
+
+	if (blkcnt_out)
+		*blkcnt_out = blkcnt;
+
+	u32 trnmode = SDHCI_TRNS_DMA | SDHCI_TRNS_RTYPE_R1;
+
+	// Set multiblock request.
+	if (request->is_multi_block)
+		trnmode |= SDHCI_TRNS_MULTI | SDHCI_TRNS_BLK_CNT_EN;
+
+	// Set request direction.
+	if (!request->is_write)
+		trnmode |= SDHCI_TRNS_READ;
+
+	// Automatic send of stop transmission or set block count cmd.
+	if (request->is_auto_stop_trn)
+		trnmode |= SDHCI_TRNS_AUTO_CMD12;
+
+	sdmmc->regs->trnmod  = trnmode;
+	sdmmc->regs->hostctl = (sdmmc->regs->hostctl & ~SDHCI_CTRL_DMA_MASK) | SDHCI_CTRL_ADMA32;
+
+	return 0;
+}
+
+static int _sdmmc_sdma_poll(sdmmc_t *sdmmc)
+{
+	u16 intr = 0;
+	u32 res = _sdmmc_check_mask_interrupt(sdmmc, &intr, SDHCI_INT_DATA_END | SDHCI_INT_DMA_END);
+
+	if (res == SDMMC_MASKINT_ERROR)
+	{
+#ifdef ERROR_EXTRA_PRINTING
+		EPRINTFARGS("SDMMC%d: int error!", sdmmc->id + 1);
+#endif
+		return 1;
+	}
+
+	if (res == SDMMC_MASKINT_NOERROR)
+		return SDMMC_ASYNC_PENDING;
+
+	if (intr & SDHCI_INT_DATA_END)
+		return 0; // Transfer complete.
+
+	if (intr & SDHCI_INT_DMA_END)
+	{
+		// Update DMA.
+		sdmmc->regs->admaaddr = sdmmc->dma_addr_next;
+		sdmmc->regs->admaaddr_hi = 0;
+		sdmmc->dma_addr_next += SZ_512K;
+	}
+
+	return SDMMC_ASYNC_PENDING;
+}
+
 static int _sdmmc_update_sdma(sdmmc_t *sdmmc)
 {
 	u16 blkcnt = 0;
@@ -1061,36 +1160,14 @@ static int _sdmmc_update_sdma(sdmmc_t *sdmmc)
 		u32 timeout = get_tmr_ms() + 1500;
 		do
 		{
-			u32 res = SDMMC_MASKINT_MASKED;
-			while (true)
-			{
-				u16 intr = 0;
-				res = _sdmmc_check_mask_interrupt(sdmmc, &intr,
-					SDHCI_INT_DATA_END | SDHCI_INT_DMA_END);
-				if (res != SDMMC_MASKINT_MASKED)
-					break;
+			int res = _sdmmc_sdma_poll(sdmmc);
+			if (res == SDMMC_ASYNC_PENDING)
+				continue;
 
-				if (intr & SDHCI_INT_DATA_END)
-					return 0; // Transfer complete.
-
-				if (intr & SDHCI_INT_DMA_END)
-				{
-					// Update DMA.
-					sdmmc->regs->admaaddr = sdmmc->dma_addr_next;
-					sdmmc->regs->admaaddr_hi = 0;
-					sdmmc->dma_addr_next += SZ_512K;
-				}
-			}
-
-			if (res != SDMMC_MASKINT_NOERROR)
-			{
-#ifdef ERROR_EXTRA_PRINTING
-				EPRINTFARGS("SDMMC%d: int error!", sdmmc->id + 1);
-#endif
+			if (res)
 				_sdmmc_reset_cmd_data(sdmmc);
 
-				return 1;
-			}
+			return res;
 		} while (get_tmr_ms() < timeout);
 	} while (sdmmc->regs->blkcnt != blkcnt);
 
@@ -1099,7 +1176,22 @@ static int _sdmmc_update_sdma(sdmmc_t *sdmmc)
 	return 1;
 }
 
-static int _sdmmc_execute_cmd_inner(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_t *request, u32 *blkcnt_out)
+static void _sdmmc_execute_cmd_end(sdmmc_t *sdmmc, bool has_request, bool auto_stop_trn)
+{
+	_sdmmc_mask_interrupts(sdmmc);
+
+	if (!has_request)
+		return;
+
+	// Invalidate cache after transfer.
+	if (sdmmc->dma_read_len)
+		bpmp_cache_invalidate_range(sdmmc->dma_read_buf, sdmmc->dma_read_len);
+
+	if (auto_stop_trn)
+		sdmmc->stop_trn_rsp = sdmmc->regs->rspreg[3];
+}
+
+static int _sdmmc_execute_cmd_inner(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_t *request, u32 *blkcnt_out, bool async)
 {
 	bool has_req_or_check_busy = request || cmd->check_busy;
 	if (_sdmmc_wait_cmd_data_inhibit(sdmmc, has_req_or_check_busy))
@@ -1109,7 +1201,7 @@ static int _sdmmc_execute_cmd_inner(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_
 	bool is_data_present = false;
 	if (request)
 	{
-		if (_sdmmc_config_sdma(sdmmc, &blkcnt, request))
+		if (async ? _sdmmc_config_adma(sdmmc, &blkcnt, request) : _sdmmc_config_sdma(sdmmc, &blkcnt, request))
 		{
 #ifdef ERROR_EXTRA_PRINTING
 			EPRINTFARGS("SDMMC%d: DMA Wrong cfg!", sdmmc->id + 1);
@@ -1118,18 +1210,25 @@ static int _sdmmc_execute_cmd_inner(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_
 		}
 
 		// Flush cache before starting the transfer.
-		bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+		u32 dma_len = request->blksize * request->num_sectors;
+		bpmp_cache_clean_range(request->buf, dma_len);
+		sdmmc->dma_read_buf = request->buf;
+		sdmmc->dma_read_len = request->is_write ? 0 : dma_len;
 
 		is_data_present = true;
 	}
 
 	_sdmmc_enable_interrupts(sdmmc);
+	if (async)
+		sdmmc->regs->errintstsen |= SDHCI_ERR_INT_ADMA;
 
 	if (_sdmmc_send_cmd(sdmmc, cmd, is_data_present))
 	{
 #ifdef ERROR_EXTRA_PRINTING
 		EPRINTFARGS("SDMMC%d: Wrong Response type %d!", sdmmc->id + 1, cmd->rsp_type);
 #endif
+		if (async)
+			sdmmc->regs->hostctl &= ~SDHCI_CTRL_DMA_MASK;
 		return 1;
 	}
 
@@ -1150,6 +1249,20 @@ static int _sdmmc_execute_cmd_inner(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_
 		}
 		if (request && !res)
 		{
+			if (async)
+			{
+				if (blkcnt_out)
+					*blkcnt_out = blkcnt;
+
+				sdmmc->async_active    = 1;
+				sdmmc->async_busy_wait = 0;
+				sdmmc->async_auto_stop = request->is_auto_stop_trn;
+				sdmmc->async_blkcnt    = sdmmc->regs->blkcnt;
+				sdmmc->async_timeout   = get_tmr_ms() + 1500;
+
+				return 0;
+			}
+
 			res = _sdmmc_update_sdma(sdmmc);
 #ifdef ERROR_EXTRA_PRINTING
 			if (res)
@@ -1158,21 +1271,12 @@ static int _sdmmc_execute_cmd_inner(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_
 		}
 	}
 
-	_sdmmc_mask_interrupts(sdmmc);
+	_sdmmc_execute_cmd_end(sdmmc, request && !res, request && request->is_auto_stop_trn);
 
 	if (!res)
 	{
-		if (request)
-		{
-			// Invalidate cache after transfer.
-			bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
-
-			if (blkcnt_out)
-				*blkcnt_out = blkcnt;
-
-			if (request->is_auto_stop_trn)
-				sdmmc->stop_trn_rsp = sdmmc->regs->rspreg[3];
-		}
+		if (request && blkcnt_out)
+			*blkcnt_out = blkcnt;
 
 		if (has_req_or_check_busy)
 		{
@@ -1499,10 +1603,101 @@ int sdmmc_execute_cmd(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_t *request, u3
 		usleep((8 * 1000 + sdmmc->card_clock - 1) / sdmmc->card_clock); // Wait 8 cycles.
 	}
 
-	int res = _sdmmc_execute_cmd_inner(sdmmc, cmd, request, blkcnt_out);
+	int res = _sdmmc_execute_cmd_inner(sdmmc, cmd, request, blkcnt_out, false);
 	usleep((8 * 1000 + sdmmc->card_clock - 1) / sdmmc->card_clock); // Wait 8 cycles.
 
 	if (should_disable_sd_clock)
+		sdmmc->regs->clkcon &= ~SDHCI_CLOCK_CARD_EN;
+
+	return res;
+}
+
+int sdmmc_execute_cmd_start(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_t *request, u32 *blkcnt_out)
+{
+	if (!sdmmc->card_clock_enabled || sdmmc->async_active || !request)
+		return 1;
+
+	// Recalibrate periodically if needed.
+	if (sdmmc->periodic_calibration && sdmmc->powersave_enabled)
+		_sdmmc_autocal_execute(sdmmc, sdmmc_get_io_power(sdmmc));
+
+	sdmmc->async_clock_off = 0;
+	if (!(sdmmc->regs->clkcon & SDHCI_CLOCK_CARD_EN))
+	{
+		sdmmc->async_clock_off = 1;
+		sdmmc->regs->clkcon |= SDHCI_CLOCK_CARD_EN;
+		_sdmmc_commit_changes(sdmmc);
+		usleep((8 * 1000 + sdmmc->card_clock - 1) / sdmmc->card_clock); // Wait 8 cycles.
+	}
+
+	int res = _sdmmc_execute_cmd_inner(sdmmc, cmd, request, blkcnt_out, true);
+	if (!res)
+		return 0;
+
+	sdmmc->regs->hostctl &= ~SDHCI_CTRL_DMA_MASK;
+	usleep((8 * 1000 + sdmmc->card_clock - 1) / sdmmc->card_clock); // Wait 8 cycles.
+
+	if (sdmmc->async_clock_off)
+		sdmmc->regs->clkcon &= ~SDHCI_CLOCK_CARD_EN;
+
+	return res;
+}
+
+int sdmmc_execute_cmd_poll(sdmmc_t *sdmmc)
+{
+	if (!sdmmc->async_active)
+		return 1;
+
+	int res = 0;
+	if (!sdmmc->async_busy_wait)
+	{
+		res = _sdmmc_sdma_poll(sdmmc);
+		if (res == SDMMC_ASYNC_PENDING)
+		{
+			u16 blkcnt = sdmmc->regs->blkcnt;
+			if (blkcnt != sdmmc->async_blkcnt)
+			{
+				sdmmc->async_blkcnt  = blkcnt;
+				sdmmc->async_timeout = get_tmr_ms() + 1500;
+			}
+
+			if (get_tmr_ms() < sdmmc->async_timeout)
+				return SDMMC_ASYNC_PENDING;
+
+			res = 1;
+		}
+
+		if (res)
+			_sdmmc_reset_cmd_data(sdmmc);
+
+		_sdmmc_execute_cmd_end(sdmmc, !res, sdmmc->async_auto_stop);
+
+		if (!res)
+		{
+			sdmmc->async_busy_wait = 1;
+			sdmmc->async_timeout   = get_tmr_ms() + 2000;
+			_sdmmc_commit_changes(sdmmc);
+		}
+	}
+
+	if (sdmmc->async_busy_wait)
+	{
+		if (!(sdmmc->regs->prnsts & SDHCI_DATA_0_LVL))
+		{
+			if (get_tmr_ms() < sdmmc->async_timeout)
+				return SDMMC_ASYNC_PENDING;
+
+			_sdmmc_reset_cmd_data(sdmmc);
+			res = 1;
+		}
+	}
+
+	sdmmc->async_active = 0;
+	sdmmc->regs->hostctl &= ~SDHCI_CTRL_DMA_MASK;
+
+	usleep((8 * 1000 + sdmmc->card_clock - 1) / sdmmc->card_clock); // Wait 8 cycles.
+
+	if (sdmmc->async_clock_off)
 		sdmmc->regs->clkcon &= ~SDHCI_CLOCK_CARD_EN;
 
 	return res;

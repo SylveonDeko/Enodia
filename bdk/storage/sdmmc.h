@@ -187,6 +187,10 @@ typedef struct _sd_ext_reg_t
 	u8  cmdq_ext;
 	u8  cache;
 	u8  cache_ext;
+	u8  cache_enabled;
+	u8  fno;
+	u8  page;
+	u16 offset;
 	int valid;
 } sd_ext_reg_t;
 
@@ -259,6 +263,10 @@ typedef struct _sdmmc_storage_t
 int  sdmmc_storage_end(sdmmc_storage_t *storage);
 int  sdmmc_storage_read(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf);
 int  sdmmc_storage_write(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf);
+int  sdmmc_storage_read_start(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf);
+int  sdmmc_storage_read_poll(sdmmc_storage_t *storage);
+int  sdmmc_storage_write_start(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf);
+int  sdmmc_storage_write_poll(sdmmc_storage_t *storage);
 int  sdmmc_storage_init_mmc(sdmmc_storage_t *storage, sdmmc_t *sdmmc, u32 bus_width, u32 type);
 int  sdmmc_storage_set_mmc_partition(sdmmc_storage_t *storage, u32 partition);
 void sdmmc_storage_init_wait_sd();
@@ -279,6 +287,8 @@ int  sd_storage_get_ssr(sdmmc_storage_t *storage);
 u32  sd_storage_get_ssr_au(sdmmc_storage_t *storage);
 void sd_storage_get_ext_regs(sdmmc_storage_t *storage, u8 *buf);
 int  sd_storage_parse_perf_enhance(sdmmc_storage_t *storage, u8 fno, u8 page, u16 offset, u8 *buf);
+int  sd_storage_cache_enable(sdmmc_storage_t *storage, bool enable, u8 *buf);
+int  sd_storage_cache_flush(sdmmc_storage_t *storage, u8 *buf);
 bool sd_storage_get_ddr200_support(sdmmc_storage_t *storage);
 
 void sd_storage_get_vendor_info(sdmmc_storage_t *storage, sd_vendor_info_t *info);

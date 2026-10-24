@@ -248,39 +248,126 @@ int sdmmc_storage_gen_cmd(sdmmc_storage_t *storage, u32 arg, void *buf)
 	return _sdmmc_storage_check_cached_card_status(storage->sdmmc);
 }
 
-static int _sdmmc_storage_readwrite_ex(sdmmc_storage_t *storage, u32 *blkcnt_out, u32 sector, u32 num_sectors, void *buf, u32 is_write)
+static int _sdmmc_storage_readwrite_prepare(sdmmc_storage_t *storage, sdmmc_cmd_t *cmdbuf, sdmmc_req_t *reqbuf, u32 sector, u32 num_sectors, void *buf, u32 is_write)
 {
-	u32 tmp = 0;
-	sdmmc_cmd_t cmdbuf;
-	sdmmc_req_t reqbuf;
-
 	// If SDSC convert block address to byte address.
 	if (!storage->has_sector_access)
 		sector <<= 9;
 
-	sdmmc_init_cmd(&cmdbuf, is_write ? MMC_WRITE_MULTIPLE_BLOCK : MMC_READ_MULTIPLE_BLOCK, sector, SDMMC_RSP_TYPE_1, 0);
+	bool set_blkcnt = is_write && (storage->scr.cmds & BIT(1));
 
-	reqbuf.buf              = buf;
-	reqbuf.num_sectors      = num_sectors;
-	reqbuf.blksize          = SDMMC_DAT_BLOCKSIZE;
-	reqbuf.is_write         = is_write;
-	reqbuf.is_multi_block   = 1;
-	reqbuf.is_auto_stop_trn = 1;
-
-	if (sdmmc_execute_cmd(storage->sdmmc, &cmdbuf, &reqbuf, blkcnt_out))
+	if (set_blkcnt)
 	{
-		sdmmc_stop_transmission(storage->sdmmc, &tmp);
-		_sdmmc_storage_get_status(storage, &tmp, 0);
-
-		return 1;
+		sdmmc_init_cmd(cmdbuf, MMC_SET_BLOCK_COUNT, num_sectors, SDMMC_RSP_TYPE_1, 0);
+		if (sdmmc_execute_cmd(storage->sdmmc, cmdbuf, NULL, NULL))
+			return 1;
 	}
 
+	sdmmc_init_cmd(cmdbuf, is_write ? MMC_WRITE_MULTIPLE_BLOCK : MMC_READ_MULTIPLE_BLOCK, sector, SDMMC_RSP_TYPE_1, 0);
+
+	reqbuf->buf              = buf;
+	reqbuf->num_sectors      = num_sectors;
+	reqbuf->blksize          = SDMMC_DAT_BLOCKSIZE;
+	reqbuf->is_write         = is_write;
+	reqbuf->is_multi_block   = 1;
+	reqbuf->is_auto_stop_trn = !set_blkcnt;
+
+	return 0;
+}
+
+static int _sdmmc_storage_readwrite_fail(sdmmc_storage_t *storage)
+{
+	u32 tmp = 0;
+
+	sdmmc_stop_transmission(storage->sdmmc, &tmp);
+	_sdmmc_storage_get_status(storage, &tmp, 0);
+
+	return 1;
+}
+
+static int _sdmmc_storage_readwrite_ex(sdmmc_storage_t *storage, u32 *blkcnt_out, u32 sector, u32 num_sectors, void *buf, u32 is_write)
+{
+	sdmmc_cmd_t cmdbuf;
+	sdmmc_req_t reqbuf;
+
+	if (_sdmmc_storage_readwrite_prepare(storage, &cmdbuf, &reqbuf, sector, num_sectors, buf, is_write))
+		return 1;
+
+	if (sdmmc_execute_cmd(storage->sdmmc, &cmdbuf, &reqbuf, blkcnt_out))
+		return _sdmmc_storage_readwrite_fail(storage);
+
 	return _sdmmc_storage_check_cached_card_status(storage->sdmmc);
+}
+
+static int _sdmmc_storage_readwrite_start(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf, u32 is_write)
+{
+	sdmmc_cmd_t cmdbuf;
+	sdmmc_req_t reqbuf;
+	u32 blkcnt = 0;
+
+	if (!storage->initialized || !num_sectors || num_sectors > SDMMC_AMAX_BLOCKNUM)
+		return 1;
+
+	if (((u64)sector + num_sectors) > storage->sec_cnt)
+		return 1;
+
+	if (!mc_client_has_access(buf) || ((u32)buf % SDMMC_ADMA_ADDR_ALIGN))
+		return 1;
+
+	if (_sdmmc_storage_readwrite_prepare(storage, &cmdbuf, &reqbuf, sector, num_sectors, buf, is_write))
+		return 1;
+
+	if (sdmmc_execute_cmd_start(storage->sdmmc, &cmdbuf, &reqbuf, &blkcnt))
+		return _sdmmc_storage_readwrite_fail(storage);
+
+	if (blkcnt != num_sectors)
+	{
+		while (sdmmc_execute_cmd_poll(storage->sdmmc) == SDMMC_ASYNC_PENDING)
+			;
+		return _sdmmc_storage_readwrite_fail(storage);
+	}
+
+	return 0;
+}
+
+static int _sdmmc_storage_readwrite_poll(sdmmc_storage_t *storage)
+{
+	int res = sdmmc_execute_cmd_poll(storage->sdmmc);
+	if (res == SDMMC_ASYNC_PENDING)
+		return res;
+
+	if (res)
+		return _sdmmc_storage_readwrite_fail(storage);
+
+	return _sdmmc_storage_check_cached_card_status(storage->sdmmc);
+}
+
+int sdmmc_storage_read_start(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf)
+{
+	return _sdmmc_storage_readwrite_start(storage, sector, num_sectors, buf, 0);
+}
+
+int sdmmc_storage_read_poll(sdmmc_storage_t *storage)
+{
+	return _sdmmc_storage_readwrite_poll(storage);
+}
+
+int sdmmc_storage_write_start(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf)
+{
+	return _sdmmc_storage_readwrite_start(storage, sector, num_sectors, buf, 1);
+}
+
+int sdmmc_storage_write_poll(sdmmc_storage_t *storage)
+{
+	return _sdmmc_storage_readwrite_poll(storage);
 }
 
 int sdmmc_storage_end(sdmmc_storage_t *storage)
 {
 	DPRINTF("[SDMMC%d] end\n", storage->sdmmc->id);
+
+	if (storage->ser.cache_enabled)
+		sd_storage_cache_enable(storage, false, (u8 *)SDMMC_ALT_DMA_BUFFER);
 
 	if (_sdmmc_storage_go_idle_state(storage))
 		return 1;
@@ -1036,6 +1123,126 @@ int sd_storage_get_ext_reg(sdmmc_storage_t *storage, u8 fno, u8 page, u16 addres
 		return 1;
 
 	return _sdmmc_storage_check_cached_card_status(storage->sdmmc);
+}
+
+static int _sd_storage_set_ext_reg(sdmmc_storage_t *storage, u8 fno, u8 page, u16 address, u8 value, u8 *buf)
+{
+	sdmmc_cmd_t cmdbuf;
+	sdmmc_req_t reqbuf;
+
+	u32 arg = fno << 27 | page << 18 | address << 9;
+
+	memset(buf, 0, SDMMC_DAT_BLOCKSIZE);
+	buf[0] = value;
+
+	sdmmc_init_cmd(&cmdbuf, SD_WRITE_EXTR_SINGLE, arg, SDMMC_RSP_TYPE_1, 0);
+
+	reqbuf.buf = buf;
+	reqbuf.blksize = SDMMC_DAT_BLOCKSIZE;
+	reqbuf.num_sectors = 1;
+	reqbuf.is_write = 1;
+	reqbuf.is_multi_block = 0;
+	reqbuf.is_auto_stop_trn = 0;
+
+	if (sdmmc_execute_cmd(storage->sdmmc, &cmdbuf, &reqbuf, NULL))
+		return 1;
+
+	return _sdmmc_storage_check_cached_card_status(storage->sdmmc);
+}
+
+static int _sd_storage_find_perf_enhance(sdmmc_storage_t *storage, u8 *buf)
+{
+	if (sd_storage_get_ext_reg(storage, 0, 0, 0, 512, buf))
+		return 1;
+
+	u16 size    = (buf[3] << 8) | buf[2];
+	u32 num_ext = buf[4];
+	u16 addr    = 16;
+
+	for (u32 i = 0; i < num_ext && addr + 48 <= size; i++)
+	{
+		u16 sfc      = (buf[addr + 1] << 8) | buf[addr];
+		u32 reg_sets = buf[addr + 42];
+
+		if (sfc == 2 && reg_sets == 1)
+		{
+			u32 reg_set0_addr;
+			memcpy(&reg_set0_addr, &buf[addr + 44], 4);
+
+			storage->ser.offset = reg_set0_addr & 0x1FF;
+			storage->ser.page   = reg_set0_addr >> 9 & 0xFF;
+			storage->ser.fno    = reg_set0_addr >> 18 & 0xF;
+
+			return 0;
+		}
+
+		addr = (buf[addr + 41] << 8) | buf[addr + 40];
+	}
+
+	return 1;
+}
+
+int sd_storage_cache_flush(sdmmc_storage_t *storage, u8 *buf)
+{
+	if (!storage->ser.cache_enabled)
+		return 0;
+
+	u16 flush_addr = storage->ser.offset + 261;
+
+	if (_sd_storage_set_ext_reg(storage, storage->ser.fno, storage->ser.page, flush_addr, BIT(0), buf))
+		return 1;
+
+	u32 timeout = get_tmr_ms() + 1000;
+	do
+	{
+		if (sd_storage_get_ext_reg(storage, storage->ser.fno, storage->ser.page, flush_addr, 1, buf))
+			return 1;
+
+		if (!(buf[0] & BIT(0)))
+			return 0;
+
+		msleep(1);
+	}
+	while (get_tmr_ms() < timeout);
+
+	return 1;
+}
+
+int sd_storage_cache_enable(sdmmc_storage_t *storage, bool enable, u8 *buf)
+{
+	if (!enable)
+	{
+		if (!storage->ser.cache_enabled)
+			return 0;
+
+		int res = sd_storage_cache_flush(storage, buf);
+		res |= _sd_storage_set_ext_reg(storage, storage->ser.fno, storage->ser.page, storage->ser.offset + 260, 0, buf);
+		storage->ser.cache_enabled = 0;
+
+		return res;
+	}
+
+	if (!(storage->scr.cmds & BIT(2)) || storage->ser.cache_enabled)
+		return 1;
+
+	if (_sd_storage_find_perf_enhance(storage, buf))
+		return 1;
+
+	if (sd_storage_get_ext_reg(storage, storage->ser.fno, storage->ser.page, storage->ser.offset, 512, buf))
+		return 1;
+
+	if (!(buf[4] & BIT(0)))
+		return 1;
+
+	if (_sd_storage_set_ext_reg(storage, storage->ser.fno, storage->ser.page, storage->ser.offset + 260, BIT(0), buf))
+		return 1;
+
+	if (sd_storage_get_ext_reg(storage, storage->ser.fno, storage->ser.page, storage->ser.offset + 260, 1, buf))
+		return 1;
+
+	storage->ser.cache_enabled = buf[0] & BIT(0);
+
+	return storage->ser.cache_enabled ? 0 : 1;
 }
 
 static int _sd_storage_send_if_cond(sdmmc_storage_t *storage, bool *is_sd_v1)

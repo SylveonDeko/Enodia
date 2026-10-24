@@ -50,6 +50,8 @@
 #define SDMMC_MASKINT_NOERROR  1
 #define SDMMC_MASKINT_ERROR    2
 
+#define SDMMC_ASYNC_PENDING    2
+
 /*! SDMMC present state. 0x24. */
 #define SDHCI_CMD_INHIBIT      BIT(0)
 #define SDHCI_DATA_INHIBIT     BIT(1)
@@ -298,6 +300,14 @@ typedef struct _sdmmc_t
 	u32 stop_trn_rsp;
 	u32 error_sts;
 	int t210b01;
+	int async_active;
+	int async_busy_wait;
+	int async_auto_stop;
+	int async_clock_off;
+	u32 async_timeout;
+	u32 async_blkcnt;
+	void *dma_read_buf;
+	u32 dma_read_len;
 } sdmmc_t;
 
 /*! SDMMC command. */
@@ -335,6 +345,8 @@ int  sdmmc_init(sdmmc_t *sdmmc, u32 id, u32 power, u32 bus_width, u32 type);
 void sdmmc_end(sdmmc_t *sdmmc);
 void sdmmc_init_cmd(sdmmc_cmd_t *cmdbuf, u16 cmd, u32 arg, u32 rsp_type, u32 check_busy);
 int  sdmmc_execute_cmd(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_t *request, u32 *blkcnt_out);
+int  sdmmc_execute_cmd_start(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_t *request, u32 *blkcnt_out);
+int  sdmmc_execute_cmd_poll(sdmmc_t *sdmmc);
 int  sdmmc_enable_low_voltage(sdmmc_t *sdmmc);
 
 #endif

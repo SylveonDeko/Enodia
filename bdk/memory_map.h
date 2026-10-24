@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2019-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -71,6 +72,18 @@
 
 //#define DRAM_LIB_ADDR    0xE0000000
 /* --- Chnldr: 252MB 0xC03C0000 - 0xCFFFFFFF --- */ //! Only used when chainloading.
+
+// UMS write cache slots. Used while UMS is active.
+#define UMS_WCACHE_ADDR 0x96000000
+#define  UMS_WCACHE_SZ      SZ_32M
+
+// SDMMC ADMA descriptor table. Used by async transfers.
+#define SDMMC_ADMA_TABLE_ADDR 0x98000000
+#define  SDMMC_ADMA_TABLE_SZ      SZ_64K
+
+// UMS read ahead slots. Used while UMS is active.
+#define UMS_RCACHE_ADDR 0x99000000
+#define  UMS_RCACHE_SZ      SZ_4M
 
 // SDMMC DMA buffer. Used for unaligned DMA buffer address.
 #define SDMMC_ALT_DMA_BUFFER 0xE5000000
