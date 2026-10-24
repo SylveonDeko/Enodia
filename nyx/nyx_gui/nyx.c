@@ -240,6 +240,8 @@ skip_main_cfg_parse:
 					n_cfg.theme_color    = atoi(kv->val);
 				else if (!strcmp("usbctrl",      kv->key))
 					n_cfg.usb_ctrl       = atoi(kv->val) == 1;
+				else if (!strcmp("launchlist",   kv->key))
+					n_cfg.launch_list    = atoi(kv->val) == 1;
 				else if (!strcmp("entries5col",  kv->key))
 					n_cfg.entries_5_col  = atoi(kv->val) == 1;
 				else if (!strcmp("timeoffset",   kv->key))

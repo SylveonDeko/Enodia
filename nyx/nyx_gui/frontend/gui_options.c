@@ -339,6 +339,21 @@ static lv_res_t _data_verification_action(lv_obj_t *ddlist)
 	return LV_RES_OK;
 }
 
+static lv_res_t _launch_list_action(lv_obj_t *btn)
+{
+	n_cfg.launch_list = !n_cfg.launch_list;
+	nyx_changes_made = true;
+
+	if (!n_cfg.launch_list)
+		lv_btn_set_state(btn, LV_BTN_STATE_REL);
+	else
+		lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
+
+	nyx_generic_onoff_toggle(btn);
+
+	return LV_RES_OK;
+}
+
 static lv_res_t _usb_ctrl_action(lv_obj_t *btn)
 {
 	n_cfg.usb_ctrl = !n_cfg.usb_ctrl;
@@ -1605,6 +1620,24 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 		"#C7EA46 and More Configs sections.#");
 	lv_obj_set_style(label_txt2, &hint_small_style);
 	lv_obj_align(label_txt2, btn2, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
+
+	line_sep = lv_line_create(sw_h2, line_sep);
+	lv_obj_align(line_sep, label_txt2, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 4);
+
+	// Create launch list button.
+	lv_obj_t *btn4 = lv_btn_create(sw_h2, NULL);
+	nyx_create_onoff_button(th, sw_h2, btn4, SYMBOL_LIST" Launch List", _launch_list_action, true);
+	lv_obj_align(btn4, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 10);
+	if (n_cfg.launch_list)
+		lv_btn_set_state(btn4, LV_BTN_STATE_TGL_REL);
+	nyx_generic_onoff_toggle(btn4);
+
+	label_txt2 = lv_label_create(sw_h2, NULL);
+	lv_label_set_recolor(label_txt2, true);
+	lv_label_set_static_text(label_txt2,
+		"Show boot entries as a list.\n\n\n");
+	lv_obj_set_style(label_txt2, &hint_small_style);
+	lv_obj_align(label_txt2, btn4, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
 
 	line_sep = lv_line_create(sw_h2, line_sep);
 	lv_obj_align(line_sep, label_txt2, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 4);

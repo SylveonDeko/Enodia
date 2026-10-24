@@ -52,6 +52,7 @@ void set_nyx_default_configuration()
 	n_cfg.theme_bg       = 0x2D2D2D;
 	n_cfg.theme_color    = 167;
 	n_cfg.entries_5_col  = 0;
+	n_cfg.launch_list    = 0;
 	n_cfg.usb_ctrl       = 0;
 	n_cfg.timeoffset     = 0;
 	n_cfg.timedst        = 1;
@@ -213,6 +214,10 @@ int create_nyx_config_entry(bool force_unmount)
 
 	f_puts("\nusbctrl=", &fp);
 	itoa(n_cfg.usb_ctrl, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\nlaunchlist=", &fp);
+	itoa(n_cfg.launch_list, lbuf, 10);
 	f_puts(lbuf, &fp);
 
 	f_puts("\nentries5col=", &fp);

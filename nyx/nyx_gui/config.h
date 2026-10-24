@@ -48,6 +48,7 @@ typedef struct _nyx_config
 	u32 theme_bg; // COLOR_BG_BASE_MIN - COLOR_BG_BASE_MAX.
 	u32 theme_color;
 	u32 entries_5_col;
+	u32 launch_list;
 	u32 usb_ctrl;
 	u32 timeoffset;
 	u32 timedst;

@@ -1572,6 +1572,24 @@ static lv_res_t _win_launch_close_action(lv_obj_t * btn)
 	return LV_RES_INV;
 }
 
+static lv_res_t _win_launch_list_close_action(lv_obj_t * btn)
+{
+	lv_obj_t * win = lv_win_get_from_btn(btn);
+
+	lv_obj_del(win);
+
+	if (n_cfg.home_screen && !launch_bg_done && hekate_bg)
+	{
+		lv_obj_set_opa_scale_enable(launch_bg, true);
+		lv_obj_set_opa_scale(launch_bg, LV_OPA_TRANSP);
+		launch_bg_done = true;
+	}
+
+	close_btn = NULL;
+
+	return LV_RES_INV;
+}
+
 static lv_obj_t *create_window_launch(const char *win_title)
 {
 	static lv_style_t win_bg_style, win_header;
@@ -1604,9 +1622,90 @@ static lv_obj_t *create_window_launch(const char *win_title)
 
 	lv_win_set_style(win, LV_WIN_STYLE_BG, &win_bg_style);
 
-	close_btn = lv_win_add_btn(win, NULL, SYMBOL_CLOSE" Close", _win_launch_close_action);
+	close_btn = lv_win_add_btn(win, NULL, SYMBOL_CLOSE" Close", n_cfg.launch_list ? _win_launch_list_close_action : _win_launch_close_action);
 
 	return win;
+}
+
+static lv_res_t _launch_action(lv_obj_t *btn);
+static lv_res_t logs_onoff_toggle(lv_obj_t *btn);
+
+static u32 _launch_list_add_entries(lv_obj_t *list, const char *ini_path, bool ini_dir, bool more_cfg, u32 entry_idx)
+{
+	LIST_INIT(ini_sections);
+
+	if (ini_parse(&ini_sections, (char *)ini_path, ini_dir))
+		return entry_idx;
+
+	LIST_FOREACH_ENTRY(ini_sec_t, ini_sec, &ini_sections, link)
+	{
+		if (!strcmp(ini_sec->name, "config") || (ini_sec->type != INI_CHOICE))
+			continue;
+
+		bool payload = false;
+		LIST_FOREACH_ENTRY(ini_kv_t, kv, &ini_sec->kvs, link)
+		{
+			if (!strcmp("payload", kv->key))
+				payload = true;
+		}
+
+		bool autoboot = !more_cfg ? (h_cfg.autoboot == entry_idx && !h_cfg.autoboot_list) : (h_cfg.autoboot == entry_idx && h_cfg.autoboot_list);
+
+		char *name = malloc(strlen(ini_sec->name) + 16);
+		s_printf(name, "%s%s", ini_sec->name, autoboot ? "   "SYMBOL_OK : "");
+
+		lv_obj_t *btn = lv_list_add(list, payload ? SYMBOL_DOWNLOAD : SYMBOL_GPS, name, more_cfg ? _launch_more_cfg_action : _launch_action);
+		lv_btn_ext_t *ext = lv_obj_get_ext_attr(btn);
+		ext->idx = entry_idx;
+
+		if (autoboot)
+			lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
+
+		entry_idx++;
+	}
+
+	ini_free(&ini_sections);
+
+	return entry_idx;
+}
+
+static lv_res_t _create_window_home_launch_list(bool more_cfg, bool combined_cfg)
+{
+	lv_obj_t *win = create_window_launch(SYMBOL_GPS" Launch");
+
+	lv_win_add_btn(win, NULL, SYMBOL_LIST" Logs #D0D0D0 OFF#", logs_onoff_toggle);
+	launch_logs_enable = false;
+
+	lv_obj_t *list = lv_list_create(win, NULL);
+	lv_obj_set_size(list, LV_HOR_RES - 2 * LV_DPI / 4, 572);
+	lv_obj_set_pos(list, LV_DPI / 4, 0);
+	lv_list_set_single_mode(list, true);
+
+	u32 entries = 0;
+
+	if (sd_mount())
+		goto out;
+
+	if (!more_cfg)
+		entries = _launch_list_add_entries(list, "bootloader/hekate_ipl.ini", false, false, 1);
+	if (more_cfg || combined_cfg)
+		entries += _launch_list_add_entries(list, "bootloader/ini", true, true, 1) - 1;
+
+	sd_unmount();
+
+out:
+	if (!entries)
+	{
+		lv_obj_t *label_error = lv_label_create(win, NULL);
+		lv_label_set_recolor(label_error, true);
+		lv_label_set_static_text(label_error,
+			"#FFDD00 No boot entries found...#\n"
+			"Check that #96FF00 bootloader/hekate_ipl.ini# or #96FF00 bootloader/ini/#\n"
+			"contain at least one entry.");
+		lv_obj_set_pos(label_error, 19, 0);
+	}
+
+	return LV_RES_OK;
 }
 
 static lv_res_t _launch_action(lv_obj_t *btn)
@@ -1727,6 +1826,9 @@ static lv_res_t _create_window_home_launch(lv_obj_t *btn)
 			break;
 		}
 	}
+
+	if (n_cfg.launch_list)
+		return _create_window_home_launch_list(more_cfg, combined_cfg);
 
 	if (!btn)
 		win = create_window_launch(SYMBOL_GPS" hekate - Launch");
