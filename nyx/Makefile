@@ -9,6 +9,10 @@ include ./../Versions.inc
 ################################################################################
 
 TARGET := nyx
+# 64-bit is the default, A32=1 builds the 32-bit BPMP Nyx.
+ifndef A32
+A64 := 1
+endif
 BUILDDIR := ./../build/$(TARGET)
 ifdef A64
 BUILDDIR := ./../build/nyx64
@@ -97,7 +101,7 @@ ifdef A64
 CC      := clang
 OBJCOPY := llvm-objcopy
 TOOLCHAIN_CFLAGS :=
-OUTPUTBIN := nyx64.bin
+OUTPUTBIN := $(TARGET).bin
 LINK_LD   := arch64/link.ld
 VPATH += ./arch64/
 OBJS := $(filter-out %/start.o %/exception_handlers.o %/bpmp.o %/irq.o %/minerva.o %/tsec.o %/smmu.o %/elfreloc_arm.o, $(OBJS))
@@ -108,7 +112,7 @@ LDFLAGS = --target=aarch64-none-elf -nostdlib -fuse-ld=lld -Wl,--gc-sections -Wl
 $(BUILDDIR)/libc.o: CFLAGS += -fno-builtin
 $(BUILDDIR)/arch.o: CFLAGS += -mgeneral-regs-only
 else
-OUTPUTBIN := $(TARGET).bin
+OUTPUTBIN := $(TARGET)32.bin
 LINK_LD   := $(SOURCEDIR)/link.ld
 endif
 
