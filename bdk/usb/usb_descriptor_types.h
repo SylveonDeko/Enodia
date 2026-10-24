@@ -2,6 +2,7 @@
  * USB driver for Tegra X1
  *
  * Copyright (c) 2019-2020 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -34,7 +35,8 @@ typedef enum {
 	USB_DESCRIPTOR_DEVICE_BINARY_OBJECT      = 15,
 	USB_DESCRIPTOR_DEVICE_BINARY_OBJECT_CAP  = 16,
 	USB_DESCRIPTOR_HID                       = 33,
-	USB_DESCRIPTOR_HID_REPORT                = 34
+	USB_DESCRIPTOR_HID_REPORT                = 34,
+	USB_DESCRIPTOR_SS_EP_COMPANION           = 48
 } usb_desc_type_t;
 
 typedef enum {
@@ -139,6 +141,23 @@ typedef struct _usb_ep_descr_t
 	u8  bInterval;        // Polling interval in frames. For Interrupt and Isochronous data transfer only.
 } __attribute__((packed)) usb_ep_descr_t;
 
+/* SuperSpeed Endpoint Companion descriptor structure */
+typedef struct _usb_ep_comp_descr_t
+{
+	u8  bLength;           // Length of this descriptor.
+	u8  bDescriptorType;   // SS_EP_COMPANION descriptor type (USB_DESCRIPTOR_SS_EP_COMPANION).
+	u8  bMaxBurst;         // Maximum number of packets per burst minus one.
+	u8  bmAttributes;      // Bulk: max streams. Isochronous: mult.
+	u16 wBytesPerInterval; // Total bytes per service interval. For Interrupt and Isochronous only.
+} __attribute__((packed)) usb_ep_comp_descr_t;
+
+/* SuperSpeed endpoint descriptor with its companion */
+typedef struct _usb_ep_ss_descr_t
+{
+	usb_ep_descr_t      endpoint;
+	usb_ep_comp_descr_t companion;
+} __attribute__((packed)) usb_ep_ss_descr_t;
+
 typedef struct _usb_cfg_simple_descr_t
 {
 	usb_cfg_descr_t   config;
@@ -153,6 +172,21 @@ typedef struct _usb_cfg_hid_descr_t
 	usb_hid_descr_t   hid;
 	usb_ep_descr_t    endpoint[1];
 } __attribute__((packed)) usb_cfg_hid_descr_t;
+
+typedef struct _usb_cfg_ss_simple_descr_t
+{
+	usb_cfg_descr_t   config;
+	usb_inter_descr_t interface;
+	usb_ep_ss_descr_t endpoint[2];
+} __attribute__((packed)) usb_cfg_ss_simple_descr_t;
+
+typedef struct _usb_cfg_ss_hid_descr_t
+{
+	usb_cfg_descr_t   config;
+	usb_inter_descr_t interface;
+	usb_hid_descr_t   hid;
+	usb_ep_ss_descr_t endpoint[1];
+} __attribute__((packed)) usb_cfg_ss_hid_descr_t;
 
 typedef struct _usb_dev_bot_t
 {
@@ -225,6 +259,7 @@ typedef struct _usb_desc_t
 	usb_dev_qual_descr_t *dev_qual;
 	usb_cfg_simple_descr_t *cfg;
 	usb_cfg_simple_descr_t *cfg_other;
+	usb_cfg_ss_simple_descr_t *cfg_ss;
 	usb_dev_bot_t *dev_bot;
 	u8 *vendor;
 	u8 *product;

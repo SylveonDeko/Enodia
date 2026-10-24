@@ -25,9 +25,11 @@
 
 #include <gfx_utils.h>
 #include <mem/mc.h>
+#include <power/max7762x.h>
 #include <soc/bpmp.h>
 #include <soc/clock.h>
 #include <soc/fuse.h>
+#include <soc/hw_init.h>
 #include <soc/pmc.h>
 #include <soc/timer.h>
 #include <soc/t210.h>
@@ -35,12 +37,15 @@
 
 #include <memory_map.h>
 
-#define XUSB_TRB_SLOTS 16 //! TODO: Consider upping it.
+#define XUSB_TRB_SLOTS 64
 #define XUSB_LINK_TRB_IDX (XUSB_TRB_SLOTS - 1)
 #define XUSB_LAST_TRB_IDX (XUSB_TRB_SLOTS - 1)
 
 #define EP_DONT_RING     0
 #define EP_RING_DOORBELL 1
+
+#define XUSB_SS_LANE    5
+#define XUSB_PCIE_LANES 6
 
 typedef enum {
 	XUSB_FULL_SPEED  = 1,
@@ -376,6 +381,8 @@ typedef struct _xusbd_controller_t
 	u32 interface_num;
 	u32 wait_for_event_trb;
 	u32 port_speed;
+	u32 ctrl_data_dir;
+	bool ss_phy_enabled;
 
 	usb_desc_t *desc;
 	usb_gadget_type gadget;
@@ -387,6 +394,8 @@ typedef struct _xusbd_controller_t
 	u32  intr_idle_rate;
 	bool intr_idle_req;
 	bool bulk_reset_req;
+	u8  *dma_out_buf;
+	u32  dma_out_len;
 } xusbd_controller_t;
 
 extern u32 hid_report_descriptor_jc_size;
@@ -462,199 +471,147 @@ static void _xusbd_ep_init_event_ring()
 	XUSB_DEV_XHCI(XUSB_DEV_XHCI_ERDPHI) = 0;
 }
 
+static void _xusb_ep_get_descriptors(u32 ep_addr, usb_ep_descr_t **ep_desc, usb_ep_comp_descr_t **ep_comp)
+{
+	bool hid_class = usbd_xotg->desc->cfg->interface.bInterfaceClass == 0x3;
+	u32  num_endpoints = usbd_xotg->desc->cfg->interface.bNumEndpoints;
+
+	*ep_desc = NULL;
+	*ep_comp = NULL;
+
+	if (usbd_xotg->port_speed == XUSB_SUPER_SPEED)
+	{
+		usb_ep_ss_descr_t *endpoints = usbd_xotg->desc->cfg_ss->endpoint;
+
+		// Check configuration descriptor.
+		if (hid_class)
+			endpoints = (usb_ep_ss_descr_t *)((void *)endpoints + sizeof(usb_hid_descr_t));
+
+		for (u32 i = 0; i < num_endpoints; i++)
+			if (endpoints[i].endpoint.bEndpointAddress == ep_addr)
+			{
+				*ep_desc = &endpoints[i].endpoint;
+				*ep_comp = &endpoints[i].companion;
+				break;
+			}
+	}
+	else
+	{
+		usb_ep_descr_t *endpoints = usbd_xotg->desc->cfg->endpoint;
+
+		// Check configuration descriptor.
+		if (hid_class)
+			endpoints = (usb_ep_descr_t *)((void *)endpoints + sizeof(usb_hid_descr_t));
+
+		for (u32 i = 0; i < num_endpoints; i++)
+			if (endpoints[i].bEndpointAddress == ep_addr)
+			{
+				*ep_desc = &endpoints[i];
+				break;
+			}
+	}
+}
+
 static void _xusb_ep_set_type_and_metrics(u32 ep_idx, volatile xusb_ep_ctx_t *ep_ctxt)
 {
 	usb_ep_descr_t *ep_desc = NULL;
-	usb_ep_descr_t *endpoints = usbd_xotg->desc->cfg->endpoint;
+	usb_ep_comp_descr_t *ep_comp = NULL;
+	bool ep_in = ep_idx == USB_EP_BULK_IN;
 
-	switch (ep_idx)
+	if (ep_idx == XUSB_EP_CTRL_IN)
 	{
-	case XUSB_EP_CTRL_IN:
 		// Set EP type.
 		ep_ctxt->ep_type = EP_TYPE_CNTRL;
 
 		// Set max packet size based on port speed.
 		ep_ctxt->avg_trb_len = 8;
-		ep_ctxt->max_packet_size = 64; //! TODO USB3: max_packet_size = 512.
-		break;
+		ep_ctxt->max_packet_size = usbd_xotg->port_speed == XUSB_SUPER_SPEED ? 512 : 64;
+		return;
+	}
 
-	case USB_EP_BULK_OUT:
-		// Set default EP type.
-		ep_ctxt->ep_type = EP_TYPE_BULK_OUT;
+	_xusb_ep_get_descriptors(ep_in ? USB_EP_ADDR_BULK_IN : USB_EP_ADDR_BULK_OUT, &ep_desc, &ep_comp);
 
-		// Check configuration descriptor.
-		if (usbd_xotg->desc->cfg->interface.bInterfaceClass == 0x3) // HID Class.
-			endpoints = (usb_ep_descr_t *)((void *)endpoints + sizeof(usb_hid_descr_t));
+	// Set default EP type.
+	ep_ctxt->ep_type = ep_in ? EP_TYPE_BULK_IN : EP_TYPE_BULK_OUT;
 
-		for (u32 i = 0; i < usbd_xotg->desc->cfg->interface.bNumEndpoints; i++)
-			if (endpoints[i].bEndpointAddress == USB_EP_ADDR_BULK_OUT)
-			{
-				ep_desc = &endpoints[i];
-				break;
-			}
-
-		// Set actual EP type.
-		if (ep_desc)
+	// Set actual EP type.
+	if (ep_desc)
+	{
+		switch (ep_desc->bmAttributes)
 		{
-			switch (ep_desc->bmAttributes)
-			{
-			case USB_EP_TYPE_ISO:
-				ep_ctxt->ep_type = EP_TYPE_ISOC_OUT;
-				break;
-			case USB_EP_TYPE_BULK:
-				ep_ctxt->ep_type = EP_TYPE_BULK_OUT;
-				break;
-			case USB_EP_TYPE_INTR:
-				ep_ctxt->ep_type = EP_TYPE_INTR_OUT;
-				break;
-			}
-		}
-
-		// Set average TRB length.
-		//TODO: Use ep type instead (we don't expect to calculate avg per gadget)?
-		switch (usbd_xotg->gadget)
-		{
-		case USB_GADGET_UMS:
-			ep_ctxt->avg_trb_len = 3072;
+		case USB_EP_TYPE_ISO:
+			ep_ctxt->ep_type = ep_in ? EP_TYPE_ISOC_IN : EP_TYPE_ISOC_OUT;
 			break;
-		case USB_GADGET_HID_GAMEPAD:
-		case USB_GADGET_HID_TOUCHPAD:
+		case USB_EP_TYPE_BULK:
+			ep_ctxt->ep_type = ep_in ? EP_TYPE_BULK_IN : EP_TYPE_BULK_OUT;
+			break;
+		case USB_EP_TYPE_INTR:
+			ep_ctxt->ep_type = ep_in ? EP_TYPE_INTR_IN : EP_TYPE_INTR_OUT;
+			break;
+		}
+	}
+
+	bool periodic = ep_ctxt->ep_type == EP_TYPE_INTR_IN  || ep_ctxt->ep_type == EP_TYPE_INTR_OUT ||
+					ep_ctxt->ep_type == EP_TYPE_ISOC_IN  || ep_ctxt->ep_type == EP_TYPE_ISOC_OUT;
+
+	// Set average TRB length.
+	//TODO: Use ep type instead (we don't expect to calculate avg per gadget)?
+	switch (usbd_xotg->gadget)
+	{
+	case USB_GADGET_UMS:
+		ep_ctxt->avg_trb_len = 3072;
+		break;
+	case USB_GADGET_HID_GAMEPAD:
+	case USB_GADGET_HID_TOUCHPAD:
+		ep_ctxt->avg_trb_len = ep_in ? 16 : 1024; // Normal interrupt avg is 1024KB.
+		break;
+	default:
+		switch (usbd_xotg->port_speed)
+		{
+		case XUSB_SUPER_SPEED:
 			ep_ctxt->avg_trb_len = 1024;
 			break;
-		default:
-			switch (usbd_xotg->port_speed)
-			{
-			case XUSB_SUPER_SPEED:
-				ep_ctxt->avg_trb_len = 1024;
-				break;
-			case XUSB_HIGH_SPEED:
-			case XUSB_FULL_SPEED:
-				ep_ctxt->avg_trb_len = 512;
-				break;
-			}
+		case XUSB_HIGH_SPEED:
+		case XUSB_FULL_SPEED:
+			ep_ctxt->avg_trb_len = 512;
 			break;
-		}
-
-		// Set max burst rate.
-		ep_ctxt->max_burst_size = (ep_desc->wMaxPacketSize >> 11) & 3;
-
-		// Set max packet size based on port speed.
-		if (usbd_xotg->port_speed == XUSB_SUPER_SPEED)
-		{
-			ep_ctxt->max_packet_size = 1024;
-
-			//! TODO USB3:
-			// If ISO or INTR EP, set Max Esit Payload size.
-			//	ep_ctxt->max_burst_size = bMaxBurst;
-			//if (ep_ctxt->ep_type == EP_TYPE_INTR_OUT || ep_ctxt->ep_type == EP_TYPE_ISOC_OUT)
-			//	ep_ctxt->max_esit_payload = ep_ctxt->max_packet_size * (ep_ctxt->max_burst_size + 1);
-		}
-		else if (usbd_xotg->port_speed == XUSB_HIGH_SPEED)
-		{
-			ep_ctxt->max_packet_size = 512;
-
-			// If ISO or INTR EP, set Max Esit Payload size.
-			if (ep_ctxt->ep_type == EP_TYPE_INTR_OUT || ep_ctxt->ep_type == EP_TYPE_ISOC_OUT)
-				ep_ctxt->max_esit_payload = ep_ctxt->max_packet_size * (ep_ctxt->max_burst_size + 1);
-		}
-		else
-		{
-			ep_ctxt->max_packet_size = 64;
-
-			// If ISO or INTR EP, set Max Esit Payload size.
-			if (ep_ctxt->ep_type == EP_TYPE_INTR_OUT || ep_ctxt->ep_type == EP_TYPE_ISOC_OUT)
-				ep_ctxt->max_esit_payload = ep_ctxt->max_packet_size;
 		}
 		break;
+	}
 
-	case USB_EP_BULK_IN:
-		// Set default EP type.
-		ep_ctxt->ep_type = EP_TYPE_BULK_IN;
+	if (usbd_xotg->port_speed == XUSB_SUPER_SPEED)
+	{
+		ep_ctxt->max_packet_size = ep_desc ? ep_desc->wMaxPacketSize : 1024;
+		ep_ctxt->max_burst_size  = ep_comp ? ep_comp->bMaxBurst : 0;
+		ep_ctxt->interval        = ep_desc ? ep_desc->bInterval : 0;
 
-		// Check configuration descriptor.
-		if (usbd_xotg->desc->cfg->interface.bInterfaceClass == 0x3) // HID Class.
-			endpoints = (usb_ep_descr_t *)((void *)endpoints + sizeof(usb_hid_descr_t));
-
-		for (u32 i = 0; i < usbd_xotg->desc->cfg->interface.bNumEndpoints; i++)
-			if (endpoints[i].bEndpointAddress == USB_EP_ADDR_BULK_IN)
-			{
-				ep_desc = &endpoints[i];
-				break;
-			}
-
-		// Set actual EP type.
-		if (ep_desc)
+		if (ep_ctxt->ep_type == EP_TYPE_BULK_IN || ep_ctxt->ep_type == EP_TYPE_BULK_OUT)
 		{
-			switch (ep_desc->bmAttributes)
-			{
-			case USB_EP_TYPE_ISO:
-				ep_ctxt->ep_type = EP_TYPE_ISOC_IN;
-				break;
-			case USB_EP_TYPE_BULK:
-				ep_ctxt->ep_type = EP_TYPE_BULK_IN;
-				break;
-			case USB_EP_TYPE_INTR:
-				ep_ctxt->ep_type = EP_TYPE_INTR_IN;
-				break;
-			}
+			ep_ctxt->max_pstreams = ep_comp ? (ep_comp->bmAttributes & 0x1F) : 0;
+			ep_ctxt->lsa = 1;
 		}
 
-		// Set average TRB length.
-		//TODO: Use ep type instead (we don't expect to calculate avg per gadget)?
-		switch (usbd_xotg->gadget)
-		{
-		case USB_GADGET_UMS:
-			ep_ctxt->avg_trb_len = 3072;
-			break;
-		case USB_GADGET_HID_GAMEPAD:
-		case USB_GADGET_HID_TOUCHPAD:
-			ep_ctxt->avg_trb_len = 16; // Normal interrupt avg is 1024KB.
-			break;
-		default:
-			switch (usbd_xotg->port_speed)
-			{
-			case XUSB_SUPER_SPEED:
-				ep_ctxt->avg_trb_len = 1024;
-				break;
-			case XUSB_HIGH_SPEED:
-			case XUSB_FULL_SPEED:
-				ep_ctxt->avg_trb_len = 512;
-				break;
-			}
-			break;
-		}
+		// If ISO or INTR EP, set Max Esit Payload size.
+		if (periodic)
+			ep_ctxt->max_esit_payload = ep_comp ? ep_comp->wBytesPerInterval : ep_ctxt->max_packet_size;
+	}
+	else if (usbd_xotg->port_speed == XUSB_HIGH_SPEED)
+	{
+		ep_ctxt->max_packet_size = 512;
+		ep_ctxt->max_burst_size  = ep_desc ? ((ep_desc->wMaxPacketSize >> 11) & 3) : 0;
 
-		// Set max burst rate.
-		ep_ctxt->max_burst_size = (ep_desc->wMaxPacketSize >> 11) & 3;
+		// If ISO or INTR EP, set Max Esit Payload size.
+		if (periodic)
+			ep_ctxt->max_esit_payload = ep_ctxt->max_packet_size * (ep_ctxt->max_burst_size + 1);
+	}
+	else
+	{
+		ep_ctxt->max_packet_size = 64;
+		ep_ctxt->max_burst_size  = 0;
 
-		// Set max packet size based on port speed.
-		if (usbd_xotg->port_speed == XUSB_SUPER_SPEED)
-		{
-			ep_ctxt->max_packet_size = 1024;
-
-			//! TODO USB3:
-			// If ISO or INTR EP, set Max Esit Payload size.
-			//	ep_ctxt->max_burst_size = bMaxBurst;
-			//if (ep_ctxt->ep_type == EP_TYPE_INTR_IN || ep_ctxt->ep_type == EP_TYPE_ISOC_IN)
-			//	ep_ctxt->max_esit_payload = ep_ctxt->max_packet_size * (ep_ctxt->max_burst_size + 1);
-		}
-		else if (usbd_xotg->port_speed == XUSB_HIGH_SPEED)
-		{
-			ep_ctxt->max_packet_size = 512;
-
-			// If ISO or INTR EP, set Max Esit Payload size.
-			if (ep_ctxt->ep_type == EP_TYPE_INTR_IN || ep_ctxt->ep_type == EP_TYPE_ISOC_IN)
-				ep_ctxt->max_esit_payload = ep_ctxt->max_packet_size * (ep_ctxt->max_burst_size + 1);
-		}
-		else
-		{
-			ep_ctxt->max_packet_size = 64;
-
-			// If ISO or INTR EP, set Max Esit Payload size.
-			if (ep_ctxt->ep_type == EP_TYPE_INTR_IN || ep_ctxt->ep_type == EP_TYPE_ISOC_IN)
-				ep_ctxt->max_esit_payload = ep_ctxt->max_packet_size;
-		}
-		break;
+		// If ISO or INTR EP, set Max Esit Payload size.
+		if (periodic)
+			ep_ctxt->max_esit_payload = ep_ctxt->max_packet_size;
 	}
 }
 
@@ -858,6 +815,235 @@ static void _xusb_init_phy()
 	usleep(30);
 }
 
+static int _xusb_padctl_mask_wait(u32 reg, u32 mask, u32 val, u32 retries)
+{
+	do
+	{
+		if ((XUSB_PADCTL(reg) & mask) == val)
+			return USB_RES_OK;
+		usleep(10);
+		--retries;
+	}
+	while (retries);
+
+	return USB_ERROR_TIMEOUT;
+}
+
+static const u16 _xusb_uphy_pll_init_data[][2] =
+{
+	{ 0x02, 0x0000 },
+	{ 0x03, 0x7051 },
+	{ 0x25, 0x0130 },
+	{ 0x1E, 0x0017 }
+};
+
+static const u16 _xusb_uphy_lane_init_data[][2] =
+{
+	{ 0x01, 0x0002 },
+	{ 0x04, 0x0032 },
+	{ 0x07, 0x0022 },
+	{ 0x35, 0x2587 },
+	{ 0x49, 0x0FC7 },
+	{ 0x52, 0x0001 },
+	{ 0x53, 0x3C0F },
+	{ 0x56, 0xC00F },
+	{ 0x5D, 0xFF07 },
+	{ 0x5E, 0x141A },
+	{ 0x97, 0x0080 }
+};
+
+static int _xusb_init_uphy_pll()
+{
+	int res;
+	u32 pll_data_entries  = sizeof(_xusb_uphy_pll_init_data)  / sizeof(_xusb_uphy_pll_init_data[0]);
+	u32 lane_data_entries = sizeof(_xusb_uphy_lane_init_data) / sizeof(_xusb_uphy_lane_init_data[0]);
+
+	clock_reset_xusbio_pll_control();
+
+	CLOCK(CLK_RST_CONTROLLER_RST_DEV_Y_SET) = BIT(CLK_Y_PEX_USB_UPHY);
+	usleep(2);
+	CLOCK(CLK_RST_CONTROLLER_RST_DEV_Y_CLR) = BIT(CLK_Y_PEX_USB_UPHY);
+	usleep(1);
+
+	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210)
+	{
+		XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL2) =
+			(XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL2) & ~PADCTL_UPHY_PLL_CTL2_CAL_CTRL_MASK) | PADCTL_UPHY_PLL_CTL2_CAL_CTRL_T210;
+		XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL5) =
+			(XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL5) & ~PADCTL_UPHY_PLL_CTL5_DCO_CTRL_MASK) | PADCTL_UPHY_PLL_CTL5_DCO_CTRL_T210;
+	}
+	else
+	{
+		for (u32 i = 0; i < pll_data_entries; i++)
+			XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL10) = PADCTL_UPHY_CFG_ADDR(_xusb_uphy_pll_init_data[i][0]) |
+														 PADCTL_UPHY_CFG_WDATA(_xusb_uphy_pll_init_data[i][1]) |
+														 PADCTL_UPHY_CFG_RESET | PADCTL_UPHY_CFG_WS;
+
+		for (u32 i = 0; i < lane_data_entries; i++)
+			XUSB_PADCTL(XUSB_PADCTL_UPHY_MISC_PAD_P_CTL8(XUSB_SS_LANE)) = PADCTL_UPHY_CFG_ADDR(_xusb_uphy_lane_init_data[i][0]) |
+																		  PADCTL_UPHY_CFG_WDATA(_xusb_uphy_lane_init_data[i][1]) |
+																		  PADCTL_UPHY_CFG_RESET | PADCTL_UPHY_CFG_WS;
+	}
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL1) |= PADCTL_UPHY_PLL_CTL1_PWR_OVRD;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL2) |= PADCTL_UPHY_PLL_CTL2_CAL_OVRD;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL8) |= PADCTL_UPHY_PLL_CTL8_RCAL_OVRD;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL4) =
+		(XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL4) & ~(PADCTL_UPHY_PLL_CTL4_TXCLKREF_SEL_MASK | PADCTL_UPHY_PLL_CTL4_REFCLK_SEL_MASK)) |
+		PADCTL_UPHY_PLL_CTL4_TXCLKREF_SEL_USB | PADCTL_UPHY_PLL_CTL4_TXCLKREF_EN;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL1) =
+		(XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL1) & ~(PADCTL_UPHY_PLL_CTL1_FREQ_MDIV_MASK | PADCTL_UPHY_PLL_CTL1_FREQ_NDIV_MASK)) |
+		PADCTL_UPHY_PLL_CTL1_FREQ_NDIV_USB;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL1) &= ~PADCTL_UPHY_PLL_CTL1_IDDQ;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL1) &= ~PADCTL_UPHY_PLL_CTL1_SLEEP_MASK;
+	usleep(20);
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL4) |= PADCTL_UPHY_PLL_CTL4_REFCLKBUF_EN;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL2) |= PADCTL_UPHY_PLL_CTL2_CAL_EN;
+	res = _xusb_padctl_mask_wait(XUSB_PADCTL_UPHY_PLL_P0_CTL2, PADCTL_UPHY_PLL_CTL2_CAL_DONE, PADCTL_UPHY_PLL_CTL2_CAL_DONE, 10000);
+	if (res)
+		return res;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL2) &= ~PADCTL_UPHY_PLL_CTL2_CAL_EN;
+	res = _xusb_padctl_mask_wait(XUSB_PADCTL_UPHY_PLL_P0_CTL2, PADCTL_UPHY_PLL_CTL2_CAL_DONE, 0, 10000);
+	if (res)
+		return res;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL1) |= PADCTL_UPHY_PLL_CTL1_ENABLE;
+	res = _xusb_padctl_mask_wait(XUSB_PADCTL_UPHY_PLL_P0_CTL1, PADCTL_UPHY_PLL_CTL1_LOCKDET_STATUS, PADCTL_UPHY_PLL_CTL1_LOCKDET_STATUS, 10000);
+	if (res)
+		return res;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL8) |= PADCTL_UPHY_PLL_CTL8_RCAL_EN | PADCTL_UPHY_PLL_CTL8_RCAL_CLK_EN;
+	res = _xusb_padctl_mask_wait(XUSB_PADCTL_UPHY_PLL_P0_CTL8, PADCTL_UPHY_PLL_CTL8_RCAL_DONE, PADCTL_UPHY_PLL_CTL8_RCAL_DONE, 10000);
+	if (res)
+		return res;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL8) &= ~PADCTL_UPHY_PLL_CTL8_RCAL_EN;
+	res = _xusb_padctl_mask_wait(XUSB_PADCTL_UPHY_PLL_P0_CTL8, PADCTL_UPHY_PLL_CTL8_RCAL_DONE, 0, 10000);
+	if (res)
+		return res;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL8) &= ~PADCTL_UPHY_PLL_CTL8_RCAL_CLK_EN;
+
+	clock_enable_xusbio_pll_hw_control();
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL1) &= ~PADCTL_UPHY_PLL_CTL1_PWR_OVRD;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL2) &= ~PADCTL_UPHY_PLL_CTL2_CAL_OVRD;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_PLL_P0_CTL8) &= ~PADCTL_UPHY_PLL_CTL8_RCAL_OVRD;
+	usleep(20);
+	clock_enable_xusbio_pll_hw_sequence();
+
+	return USB_RES_OK;
+}
+
+static void _xusb_init_uphy_lane()
+{
+	u32 iddq_ovrd = PADCTL_UPHY_MISC_PAD_CTL2_TX_IDDQ_OVRD | PADCTL_UPHY_MISC_PAD_CTL2_RX_IDDQ_OVRD |
+					PADCTL_UPHY_MISC_PAD_CTL2_TX_PWR_OVRD  | PADCTL_UPHY_MISC_PAD_CTL2_RX_PWR_OVRD;
+	u32 iddq_sleep = PADCTL_UPHY_MISC_PAD_CTL2_TX_IDDQ | PADCTL_UPHY_MISC_PAD_CTL2_TX_SLEEP |
+					 PADCTL_UPHY_MISC_PAD_CTL2_RX_IDDQ | PADCTL_UPHY_MISC_PAD_CTL2_RX_SLEEP;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_MISC_PAD_P_CTL2(XUSB_SS_LANE)) |= iddq_ovrd | iddq_sleep;
+
+	XUSB_PADCTL(XUSB_PADCTL_USB3_PAD_MUX) =
+		(XUSB_PADCTL(XUSB_PADCTL_USB3_PAD_MUX) & ~PADCTL_USB3_PAD_MUX_PCIE_LANE_MASK(XUSB_SS_LANE)) | PADCTL_USB3_PAD_MUX_PCIE_LANE_USB3_SS(XUSB_SS_LANE);
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_MISC_PAD_P_CTL2(XUSB_SS_LANE)) &= ~iddq_ovrd;
+
+	for (u32 i = 0; i < XUSB_PCIE_LANES; i++)
+		XUSB_PADCTL(XUSB_PADCTL_USB3_PAD_MUX) |= PADCTL_USB3_PAD_MUX_PCIE_IDDQ_DISABLE(i);
+}
+
+static void _xusb_init_ss_port()
+{
+	XUSB_PADCTL(XUSB_PADCTL_SS_PORT_MAP) &= ~PADCTL_SS_PORT_MAP_PORT0_MASK;
+
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_0) = PADCTL_ELPG_PROGRAM_0_WAKE_EVENTS;
+
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_USB3_PAD0_ECTL1) =
+		(XUSB_PADCTL(XUSB_PADCTL_UPHY_USB3_PAD0_ECTL1) & ~PADCTL_UPHY_USB3_PAD_ECTL1_TX_TERM_CTRL_MASK) | PADCTL_UPHY_USB3_PAD_ECTL1_TX_TERM_CTRL_VAL;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_USB3_PAD0_ECTL2) =
+		(XUSB_PADCTL(XUSB_PADCTL_UPHY_USB3_PAD0_ECTL2) & ~PADCTL_UPHY_USB3_PAD_ECTL2_RX_CTLE_MASK) | PADCTL_UPHY_USB3_PAD_ECTL2_RX_CTLE_VAL;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_USB3_PAD0_ECTL3) = PADCTL_UPHY_USB3_PAD_ECTL3_RX_DFE_VAL;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_USB3_PAD0_ECTL4) =
+		(XUSB_PADCTL(XUSB_PADCTL_UPHY_USB3_PAD0_ECTL4) & ~PADCTL_UPHY_USB3_PAD_ECTL4_RX_CDR_CTRL_MASK) | PADCTL_UPHY_USB3_PAD_ECTL4_RX_CDR_CTRL_VAL;
+	XUSB_PADCTL(XUSB_PADCTL_UPHY_USB3_PAD0_ECTL6) = PADCTL_UPHY_USB3_PAD_ECTL6_RX_EQ_CTRL_H_VAL;
+}
+
+static void _xusb_ss_port_power_on()
+{
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) &= ~PADCTL_ELPG_PROGRAM_1_SSP0_VCORE_DOWN;
+	usleep(200);
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) &= ~PADCTL_ELPG_PROGRAM_1_SSP0_CLAMP_EN_EARLY;
+	usleep(200);
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) &= ~PADCTL_ELPG_PROGRAM_1_SSP0_CLAMP_EN;
+}
+
+static int _xusb_init_ss_phy()
+{
+	int res;
+
+	max7762x_regulator_set_voltage(REGULATOR_LDO1, 1050000);
+	max7762x_regulator_enable(REGULATOR_LDO1, true);
+
+	clock_enable_uphy_mgmt_clk();
+	if (clock_enable_plle())
+		return USB_ERROR_INIT;
+
+	if (!(CLOCK(CLK_RST_CONTROLLER_PLLE_AUX) & PLLE_AUX_SEQ_ENABLE))
+	{
+		res = _xusb_init_uphy_pll();
+		if (res)
+			return res;
+
+		clock_enable_plle_hw_sequence();
+	}
+
+	_xusb_init_uphy_lane();
+
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) &= ~PADCTL_ELPG_PROGRAM_1_AUX_MUX_LP0_CLAMP_EN;
+	usleep(200);
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) &= ~PADCTL_ELPG_PROGRAM_1_AUX_MUX_LP0_CLAMP_EN_EARLY;
+	usleep(200);
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) &= ~PADCTL_ELPG_PROGRAM_1_AUX_MUX_LP0_VCORE_DOWN;
+
+	_xusb_init_ss_port();
+
+	return USB_RES_OK;
+}
+
+static void _xusb_deinit_ss_phy()
+{
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) |= PADCTL_ELPG_PROGRAM_1_SSP0_CLAMP_EN_EARLY;
+	usleep(200);
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) |= PADCTL_ELPG_PROGRAM_1_SSP0_CLAMP_EN;
+	usleep(300);
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) |= PADCTL_ELPG_PROGRAM_1_SSP0_VCORE_DOWN;
+}
+
+static void _xusbd_init_ss_params()
+{
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_SSPX_CORE_PADCTL4) =
+		(XUSB_DEV_XHCI(XUSB_DEV_XHCI_SSPX_CORE_PADCTL4) & ~XHCI_SSPX_CORE_PADCTL4_RXDAT_VLD_TIMEOUT_U3_MASK) | 0x5DC0;
+
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_SSPX_CORE_CNT0) =
+		(XUSB_DEV_XHCI(XUSB_DEV_XHCI_SSPX_CORE_CNT0) & ~XHCI_SSPX_CORE_CNT0_PING_TBURST_MASK) | 0xA;
+
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_SSPX_CORE_CNT30) =
+		(XUSB_DEV_XHCI(XUSB_DEV_XHCI_SSPX_CORE_CNT30) & ~XHCI_SSPX_CORE_CNT30_LMPITP_TIMER_MASK) | 0x978;
+
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_SSPX_CORE_CNT32) =
+		(XUSB_DEV_XHCI(XUSB_DEV_XHCI_SSPX_CORE_CNT32) & ~XHCI_SSPX_CORE_CNT32_POLL_TBURST_MAX_MASK) | 0xB0;
+
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_CFG_DEV_FE) |= XHCI_CFG_DEV_FE_INFINITE_SS_RETRY;
+
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_CFG_DEV_SSPI_XFER) = 0xF000;
+}
+
 static void _xusbd_init_device_clocks()
 {
 	// Disable reset to PLLU_OUT1
@@ -914,12 +1100,9 @@ int xusb_device_init()
 	// Set USB2.0 Port 0 to device mode.
 	XUSB_PADCTL(XUSB_PADCTL_USB2_PORT_CAP) = (XUSB_PADCTL(XUSB_PADCTL_USB2_PORT_CAP) & ~PADCTL_USB2_PORT_CAP_PORT_0_CAP_MASK) | PADCTL_USB2_PORT_CAP_PORT_0_CAP_DEV;
 
-	//! TODO USB3
-	// // Set USB3.0 Port 0 cap to device.
-	// XUSB_PADCTL(XUSB_PADCTL_SS_PORT_CAP) = (XUSB_PADCTL(XUSB_PADCTL_SS_PORT_CAP) & ~PADCTL_SS_PORT_CAP_0_PORT1_CAP_MASK) | PADCTL_SS_PORT_CAP_0_PORT1_CAP_DEVICE_ONLY;
-
-	// Set Super Speed Port 0 to USB2 Port 0.
 	XUSB_PADCTL(XUSB_PADCTL_SS_PORT_MAP) &= ~PADCTL_SS_PORT_MAP_PORT0_MASK; // 0: USB2_PORT0
+
+	bool ss_phy_enabled = !_xusb_init_ss_phy();
 
 	// Power Up ID Wake up and Vbus Wake Up for UTMIP
 	PMC(APBDEV_PMC_USB_AO) &= 0xFFFFFFF3;
@@ -945,6 +1128,8 @@ int xusb_device_init()
 	// Mask SATA interrupt to MCORE.
 	XUSB_DEV_DEV(XUSB_DEV_INTR_MASK) |= DEV_INTR_MASK_IP_INT_MASK;
 
+	_xusbd_init_ss_params();
+
 	// AHB USB performance cfg.
 	AHB_GIZMO(AHB_GIZMO_AHB_MEM) |= AHB_MEM_DONT_SPLIT_AHB_WR | AHB_MEM_ENB_FAST_REARBITRATE;
 	AHB_GIZMO(AHB_GIZMO_USB3)    |= AHB_GIZMO_IMMEDIATE;
@@ -955,6 +1140,7 @@ int xusb_device_init()
 	// Initialize context.
 	usbd_xotg = &usbd_xotg_controller_ctxt;
 	memset(usbd_xotg,  0, sizeof(xusbd_controller_t));
+	usbd_xotg->ss_phy_enabled = ss_phy_enabled;
 
 	// Initialize event and EP rings.
 	_xusbd_ep_init_event_ring();
@@ -972,8 +1158,7 @@ int xusb_device_init()
 	XUSB_DEV_XHCI(XUSB_DEV_XHCI_ECPLO) = (u32)xusb_evtq->xusb_ep_ctxt & 0xFFFFFFF0;
 	XUSB_DEV_XHCI(XUSB_DEV_XHCI_ECPHI) = 0;
 
-	//! TODO USB3:
-	// XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT) |= DEV_XHCI_PORTHALT_STCHG_INTR_EN;
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT) |= XHCI_PORTHALT_STCHG_INTR_EN;
 
 	return USB_RES_OK;
 }
@@ -1008,8 +1193,11 @@ static void _xusb_device_power_down()
 	// Disable PLLU.
 	clock_disable_pllu();
 
-	// Set XUSB_PADCTL clock reset.
-	CLOCK(CLK_RST_CONTROLLER_RST_DEV_W_SET) = BIT(CLK_W_XUSB_PADCTL);
+	if (usbd_xotg->ss_phy_enabled)
+		_xusb_deinit_ss_phy();
+
+	if (!usbd_xotg->ss_phy_enabled)
+		CLOCK(CLK_RST_CONTROLLER_RST_DEV_W_SET) = BIT(CLK_W_XUSB_PADCTL);
 
 	// Disable XUSB clock.
 	CLOCK(CLK_RST_CONTROLLER_RST_DEV_W_SET) = BIT(CLK_W_XUSB);
@@ -1088,9 +1276,6 @@ static int _xusb_queue_trb(u32 ep_idx, const void *trb, bool ring_doorbell)
 	// Ring doorbell.
 	if (ring_doorbell)
 	{
-		// Flush data before transfer.
-		bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
-
 		u32 target_id = (ep_idx << 8) & 0xFFFF;
 		if (ep_idx == XUSB_EP_CTRL_IN)
 			target_id |= usbd_xotg->ctrl_seq_num << 16;
@@ -1190,11 +1375,17 @@ static int _xusb_issue_data_trb(u8 *buf, u32 len, usb_dir_t direction)
 	int res = USB_RES_OK;
 	if (usbd_xotg->cntrl_epenqueue_ptr == usbd_xotg->cntrl_epdequeue_ptr)
 	{
+		// Flush data before transfer.
+		bpmp_cache_clean_range(buf, len);
+
 		_xusb_create_data_trb(&trb, buf, len, direction);
 
 		res = _xusb_queue_trb(XUSB_EP_CTRL_IN, &trb, EP_RING_DOORBELL);
 		if (!res)
+		{
 			usbd_xotg->wait_for_event_trb = XUSB_TRB_DATA;
+			usbd_xotg->ctrl_data_dir = direction;
+		}
 	}
 	return res;
 }
@@ -1269,7 +1460,7 @@ static int _xusb_handle_transfer_event(const transfer_event_trb_t *trb)
 		{
 		case XUSB_EP_CTRL_IN:
 			if (usbd_xotg->wait_for_event_trb == XUSB_TRB_DATA)
-				return _xusb_issue_status_trb(USB_DIR_OUT);
+				return _xusb_issue_status_trb(usbd_xotg->ctrl_data_dir == USB_DIR_IN ? USB_DIR_OUT : USB_DIR_IN);
 			else if (usbd_xotg->wait_for_event_trb == XUSB_TRB_STATUS)
 			{
 				switch (usbd_xotg->device_state)
@@ -1340,39 +1531,61 @@ static int _xusb_handle_transfer_event(const transfer_event_trb_t *trb)
  * BRO: CSC, PR | PRC, WPR | WRC, REQ, PLC, CEC.
  */
 
+static void _xusb_port_connect()
+{
+	volatile xusb_ep_ctx_t *ep_ctxt = &xusb_evtq->xusb_ep_ctxt[XUSB_EP_CTRL_IN];
+
+	usbd_xotg->port_speed = (XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) & XHCI_PORTSC_PS) >> 10;
+
+	ep_ctxt->avg_trb_len = 8;
+	ep_ctxt->max_packet_size = usbd_xotg->port_speed == XUSB_SUPER_SPEED ? 512 : 64;
+
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTPM) &= ~XHCI_PORTPM_U1TIMEOUT_MASK;
+
+	if (XUSB_DEV_XHCI(XUSB_DEV_XHCI_ST) & XHCI_ST_RC)
+		XUSB_DEV_XHCI(XUSB_DEV_XHCI_ST) = XHCI_ST_RC;
+}
+
 static int _xusb_handle_port_change()
 {
 	u32 status = XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC);
 	u32 halt = XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT);
 	u32 clear_mask = XHCI_PORTSC_CEC | XHCI_PORTSC_PLC | XHCI_PORTSC_PRC | XHCI_PORTSC_WRC | XHCI_PORTSC_CSC;
 
-	// Port reset (PR).
-	if (status & XHCI_PORTSC_PR)
+	// Handle Config Request (STCHG_REQ).
+	if ((halt & XHCI_PORTHALT_STCHG_REQ) && (halt & XHCI_PORTHALT_HALT_LTSSM))
 	{
-		//! TODO:
-		// XHCI_PORTSC_PR: device_state = XUSB_RESET
-
-		//_disable_usb_wdt4();
+		// Clear Link Training Status and pending request/reject.
+		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT) = halt & ~XHCI_PORTHALT_HALT_LTSSM;
+		(void)XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT);
 	}
 
-	// Port Reset Change (PRC).
-	if (status & XHCI_PORTSC_PRC)
+	if ((status & XHCI_PORTSC_PRC) && (status & XHCI_PORTSC_PR))
 	{
 		// Clear PRC bit.
 		status &= ~clear_mask;
-		status |= XHCI_PORTSC_PRC;
+		status |= XHCI_PORTSC_PRC | XHCI_PORTSC_PED;
 		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) = status;
 	}
+
+	if ((status & XHCI_PORTSC_PRC) && !(status & XHCI_PORTSC_PR))
+	{
+		// Clear PRC bit.
+		status &= ~clear_mask;
+		status |= XHCI_PORTSC_PRC | XHCI_PORTSC_PED;
+		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) = status;
+
+		_xusb_port_connect();
+	}
+
+	// Reread port status to handle more changes.
+	status = XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC);
 
 	// Warm Port Reset (WPR).
 	if (status & XHCI_PORTSC_WPR)
 	{
-		//_disable_usb_wdt4();
-
 		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT) &= ~XHCI_PORTHALT_HALT_LTSSM;
 		(void)XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT);
-
-		//! TODO: XHCI_PORTSC_WPR: device_state = XUSB_RESET
 	}
 
 	// Warm Port Reset Change (WRC).
@@ -1380,8 +1593,11 @@ static int _xusb_handle_port_change()
 	{
 		// Clear WRC bit.
 		status &= ~clear_mask;
-		status |= XHCI_PORTSC_WRC;
+		status |= XHCI_PORTSC_WRC | XHCI_PORTSC_PED;
 		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) = status;
+
+		if (!(XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) & XHCI_PORTSC_WPR))
+			_xusb_port_connect();
 	}
 
 	// Reread port status to handle more changes.
@@ -1390,36 +1606,13 @@ static int _xusb_handle_port_change()
 	// Connect Status Change (CSC).
 	if (status & XHCI_PORTSC_CSC)
 	{
-		//! TODO: Check CCS.
-		// CCS check seems to be
-		// XHCI_PORTSC_CCS 1: device_state = XUSB_CONNECTED
-		// XHCI_PORTSC_CCS 0: device_state = XUSB_DISCONNECTED
-		// Always do XHCI_PORTSC_CSC bit clear.
-
-		// Set port speed.
-		usbd_xotg->port_speed = (status & XHCI_PORTSC_PS) >> 10;
-
-		// In case host does not support Super Speed, revert the control EP packet size.
-		if (usbd_xotg->port_speed != XUSB_SUPER_SPEED)
-		{
-			volatile xusb_ep_ctx_t *ep_ctxt = &xusb_evtq->xusb_ep_ctxt[XUSB_EP_CTRL_IN];
-			ep_ctxt->avg_trb_len = 8;
-			ep_ctxt->max_packet_size = 64;
-			//! TODO: If super speed is supported, ep context reload, unpause and unhalt must happen.
-		}
-
 		// Clear CSC bit.
 		status &= ~clear_mask;
 		status |= XHCI_PORTSC_CSC;
 		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) = status;
-	}
 
-	// Handle Config Request (STCHG_REQ).
-	if (halt & XHCI_PORTHALT_STCHG_REQ)
-	{
-		// Clear Link Training Status and pending request/reject.
-		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT) &= ~XHCI_PORTHALT_HALT_LTSSM;
-		(void)XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTHALT);
+		if (status & XHCI_PORTSC_CCS)
+			_xusb_port_connect();
 	}
 
 	// Reread port status to handle more changes.
@@ -1529,7 +1722,6 @@ static int _xusb_handle_get_descriptor(const usb_ctrl_setup_t *ctrl_setup)
 	switch (descriptor_type)
 	{
 	case USB_DESCRIPTOR_DEVICE:
-		//! TODO USB3: Provide a super speed descriptor.
 /*
 		u32 soc_rev = APB_MISC(APB_MISC_GP_HIDREV);
 		usb_device_descriptor.idProduct  = (soc_rev >> 8)  & 0xFF; // chip_id.
@@ -1537,11 +1729,27 @@ static int _xusb_handle_get_descriptor(const usb_ctrl_setup_t *ctrl_setup)
 		usb_device_descriptor.bcdDevice  = (soc_rev >> 16) & 0xF; // MINORREV.
 		usb_device_descriptor.bcdDevice |= ((soc_rev >> 4) & 0xF) << 8; // MAJORREV.
 */
+		if (usbd_xotg->port_speed == XUSB_SUPER_SPEED)
+		{
+			usbd_xotg->desc->dev->bcdUSB         = 0x300;
+			usbd_xotg->desc->dev->bMaxPacketSize = 9; // 2^9 = 512 bytes.
+		}
+		else
+		{
+			usbd_xotg->desc->dev->bcdUSB         = 0x210;
+			usbd_xotg->desc->dev->bMaxPacketSize = 0x40;
+		}
 		desc = usbd_xotg->desc->dev;
 		size = usbd_xotg->desc->dev->bLength;
 		break;
 	case USB_DESCRIPTOR_CONFIGURATION:
-		//! TODO USB3: Provide a super speed descriptor.
+		if (usbd_xotg->port_speed == XUSB_SUPER_SPEED)
+		{
+			desc = usbd_xotg->desc->cfg_ss;
+			size = usbd_xotg->desc->cfg_ss->config.wTotalLength;
+			break;
+		}
+
 		if (usbd_xotg->gadget == USB_GADGET_UMS)
 		{
 			if (usbd_xotg->port_speed == XUSB_HIGH_SPEED) // High speed. 512 bytes.
@@ -1715,15 +1923,65 @@ static int _xusbd_handle_ep0_control_transfer(usb_ctrl_setup_t *ctrl_setup)
 	switch (_bmRequestType)
 	{
 	case (USB_SETUP_HOST_TO_DEVICE | USB_SETUP_TYPE_STANDARD | USB_SETUP_RECIPIENT_DEVICE):    // 0x00.
-		if (_bRequest == USB_REQUEST_SET_ADDRESS)
+		switch (_bRequest)
+		{
+		case USB_REQUEST_SET_ADDRESS:
 			_xusb_handle_set_request_dev_address(ctrl_setup);
-		else if (_bRequest == USB_REQUEST_SET_CONFIGURATION)
+			return USB_RES_OK;
+
+		case USB_REQUEST_SET_CONFIGURATION:
 			_xusb_handle_set_request_configuration(ctrl_setup);
-		return USB_RES_OK; // What about others.
+			return USB_RES_OK;
+
+		case USB_REQUEST_SET_SEL:
+			if (_wLength != 6 || usbd_xotg->port_speed != XUSB_SUPER_SPEED)
+				break;
+
+			return _xusb_issue_data_trb((u8 *)USB_EP_CONTROL_BUF_ADDR, _wLength, USB_DIR_OUT);
+
+		case USB_REQUEST_SET_ISOCH_DELAY:
+			if (_wLength || usbd_xotg->port_speed != XUSB_SUPER_SPEED)
+				break;
+
+			return _xusb_issue_status_trb(USB_DIR_IN);
+
+		case USB_REQUEST_CLEAR_FEATURE:
+		case USB_REQUEST_SET_FEATURE:
+			if (_wLength)
+				break;
+
+			if ((_wValue == USB_FEATURE_U1_ENABLE || _wValue == USB_FEATURE_U2_ENABLE) && usbd_xotg->port_speed == XUSB_SUPER_SPEED)
+			{
+				if (_wValue == USB_FEATURE_U2_ENABLE)
+				{
+					if (_bRequest == USB_REQUEST_SET_FEATURE)
+						XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTPM) |= XHCI_PORTPM_U2E;
+					else
+						XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTPM) &= ~XHCI_PORTPM_U2E;
+				}
+
+				return _xusb_issue_status_trb(USB_DIR_IN);
+			}
+			break;
+		}
+		ep_stall = true;
+		break;
 
 	case (USB_SETUP_HOST_TO_DEVICE | USB_SETUP_TYPE_STANDARD | USB_SETUP_RECIPIENT_INTERFACE): // 0x01.
-		usbd_xotg->interface_num = _wValue;
-		return _xusb_issue_status_trb(USB_DIR_IN);
+		switch (_bRequest)
+		{
+		case USB_REQUEST_SET_INTERFACE:
+			usbd_xotg->interface_num = _wValue;
+			return _xusb_issue_status_trb(USB_DIR_IN);
+
+		case USB_REQUEST_CLEAR_FEATURE:
+		case USB_REQUEST_SET_FEATURE:
+			if (_wValue == USB_FEATURE_FUNCTION_SUSPEND && !_wLength && usbd_xotg->port_speed == XUSB_SUPER_SPEED)
+				return _xusb_issue_status_trb(USB_DIR_IN);
+			break;
+		}
+		ep_stall = true;
+		break;
 
 	case (USB_SETUP_HOST_TO_DEVICE | USB_SETUP_TYPE_STANDARD | USB_SETUP_RECIPIENT_ENDPOINT):  // 0x02.
 		if ((_wValue & 0xFF) == USB_FEATURE_ENDPOINT_HALT)
@@ -1768,6 +2026,15 @@ static int _xusbd_handle_ep0_control_transfer(usb_ctrl_setup_t *ctrl_setup)
 		switch (_bRequest)
 		{
 		case USB_REQUEST_GET_STATUS:
+			xusb_dev_status_descriptor[0] = USB_STATUS_DEV_SELF_POWERED;
+			if (usbd_xotg->port_speed == XUSB_SUPER_SPEED)
+			{
+				u32 portpm = XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTPM);
+				if (portpm & XHCI_PORTPM_U1E)
+					xusb_dev_status_descriptor[0] |= USB_STATUS_DEV_U1_ENABLE;
+				if (portpm & XHCI_PORTPM_U2E)
+					xusb_dev_status_descriptor[0] |= USB_STATUS_DEV_U2_ENABLE;
+			}
 			desc = xusb_dev_status_descriptor;
 			size = sizeof(xusb_dev_status_descriptor);
 			transmit_data = true;
@@ -1927,6 +2194,12 @@ static int _xusb_ep_operation(u32 tries)
 			break;
 		case XUSB_TRB_SETUP:
 			setup_event_trb = (setup_event_trb_t *)event_trb;
+			// T210 raises setup events with sequence number 0xFFFE/0xFFFF that must be dropped.
+			if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210 && setup_event_trb->ctrl_seq_num >= 0xFFFE)
+			{
+				xusb_set_ep_stall(XUSB_EP_CTRL_IN, USB_EP_CFG_STALL);
+				break;
+			}
 			memcpy(&setup_event, &setup_event_trb->ctrl_setup_data, sizeof(usb_ctrl_setup_t));
 			usbd_xotg->ctrl_seq_num = setup_event_trb->ctrl_seq_num;
 			res = _xusbd_handle_ep0_control_transfer(&setup_event);
@@ -1962,7 +2235,19 @@ static int _xusb_ep_operation(u32 tries)
 	return res;
 }
 
-int xusb_device_enumerate(usb_gadget_type gadget)
+static void _xusb_port_set_link_state(u32 instance, u32 pls)
+{
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_CFG_DEV_FE) = (XUSB_DEV_XHCI(XUSB_DEV_XHCI_CFG_DEV_FE) & ~XHCI_CFG_DEV_FE_PORTREGSEL_MASK) | instance;
+
+	u32 portsc = XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC);
+	portsc &= ~(XHCI_PORTSC_CEC | XHCI_PORTSC_PLC | XHCI_PORTSC_PRC | XHCI_PORTSC_WRC | XHCI_PORTSC_CSC | XHCI_PORTSC_PLS_MASK);
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) = portsc | XHCI_PORTSC_LWS | pls;
+	_xusb_xhci_mask_wait(XUSB_DEV_XHCI_PORTSC, XHCI_PORTSC_PLS_MASK, pls, 100000);
+
+	XUSB_DEV_XHCI(XUSB_DEV_XHCI_CFG_DEV_FE) &= ~XHCI_CFG_DEV_FE_PORTREGSEL_MASK;
+}
+
+int xusb_device_enumerate_start(usb_gadget_type gadget)
 {
 	switch (gadget)
 	{
@@ -1987,8 +2272,7 @@ int xusb_device_enumerate(usb_gadget_type gadget)
 	XUSB_DEV_XHCI(XUSB_DEV_XHCI_RT_IMOD) = 0;
 
 	// Disable Wake events.
-	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_0) = 0;
-	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_1) = 0;
+	XUSB_PADCTL(XUSB_PADCTL_ELPG_PROGRAM_0) = PADCTL_ELPG_PROGRAM_0_WAKE_EVENTS;
 
 	// Enable overrides for VBUS and ID.
 	XUSB_PADCTL(XUSB_PADCTL_USB2_VBUS_ID) = (XUSB_PADCTL(XUSB_PADCTL_USB2_VBUS_ID) & ~(PADCTL_USB2_VBUS_ID_VBUS_OVR_MASK | PADCTL_USB2_VBUS_ID_SRC_MASK)) |
@@ -2000,11 +2284,13 @@ int xusb_device_enumerate(usb_gadget_type gadget)
 	// Enable device mode.
 	XUSB_DEV_XHCI(XUSB_DEV_XHCI_CTRL) |= XHCI_CTRL_ENABLE;
 
-	// Override access to High/Full Speed.
-	XUSB_DEV_XHCI(XUSB_DEV_XHCI_CFG_DEV_FE) = (XUSB_DEV_XHCI(XUSB_DEV_XHCI_CFG_DEV_FE) & ~XHCI_CFG_DEV_FE_PORTREGSEL_MASK) | XHCI_CFG_DEV_FE_PORTREGSEL_HSFS;
+	_xusb_port_set_link_state(XHCI_CFG_DEV_FE_PORTREGSEL_HSFS, XHCI_PORTSC_PLS_RXDETECT);
 
-	XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC)     = (XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) & ~XHCI_PORTSC_PLS_MASK) | XHCI_PORTSC_LWS | XHCI_PORTSC_PLS_RXDETECT;
-	XUSB_DEV_XHCI(XUSB_DEV_XHCI_CFG_DEV_FE) &= ~XHCI_CFG_DEV_FE_PORTREGSEL_MASK;
+	if (usbd_xotg->ss_phy_enabled)
+		_xusb_port_set_link_state(XHCI_CFG_DEV_FE_PORTREGSEL_SS, XHCI_PORTSC_PLS_RXDETECT);
+
+	if (usbd_xotg->ss_phy_enabled)
+		_xusb_ss_port_power_on();
 
 	// Enable VBUS and set ID to Float.
 	XUSB_PADCTL(XUSB_PADCTL_USB2_VBUS_ID) = (XUSB_PADCTL(XUSB_PADCTL_USB2_VBUS_ID) & ~PADCTL_USB2_VBUS_ID_OVR_MASK) |
@@ -2013,11 +2299,30 @@ int xusb_device_enumerate(usb_gadget_type gadget)
 	usbd_xotg->wait_for_event_trb = XUSB_TRB_SETUP;
 	usbd_xotg->device_state       = XUSB_DEFAULT;
 
+	return USB_RES_OK;
+}
+
+int xusb_device_poll(u32 tries)
+{
+	return _xusb_ep_operation(tries);
+}
+
+bool xusb_device_get_configured()
+{
+	return usbd_xotg->device_state == XUSB_CONFIGURED;
+}
+
+int xusb_device_enumerate(usb_gadget_type gadget)
+{
+	int res = xusb_device_enumerate_start(gadget);
+	if (res)
+		return res;
+
 	// Timeout if cable or communication isn't started in 1.5 minutes.
 	u32 timer = get_tmr_ms() + 90000;
 	while (true)
 	{
-		int res = _xusb_ep_operation(USB_XFER_SYNCED_ENUM); // 2s timeout.
+		res = _xusb_ep_operation(USB_XFER_SYNCED_ENUM); // 2s timeout.
 		if (res && res != USB_ERROR_TIMEOUT)
 			return res;
 
@@ -2033,11 +2338,30 @@ int xusb_device_enumerate(usb_gadget_type gadget)
 
 void xusb_end(bool reset_ep, bool only_controller)
 {
+	bool connected = XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) & XHCI_PORTSC_CCS;
+
+	u32 portsc = XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC);
+	if (connected && usbd_xotg->port_speed == XUSB_SUPER_SPEED && (portsc & XHCI_PORTSC_PLS_MASK) != XHCI_PORTSC_PLS_U0)
+	{
+		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTPM) |= XHCI_PORTPM_FRWE;
+		portsc &= ~(XHCI_PORTSC_CEC | XHCI_PORTSC_PLC | XHCI_PORTSC_PRC | XHCI_PORTSC_WRC | XHCI_PORTSC_CSC | XHCI_PORTSC_PLS_MASK);
+		XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) = portsc | XHCI_PORTSC_LWS | XHCI_PORTSC_PLS_U0;
+		_xusb_xhci_mask_wait(XUSB_DEV_XHCI_PORTSC, XHCI_PORTSC_PLS_MASK, XHCI_PORTSC_PLS_U0, 1000000);
+	}
+
 	// Disable endpoints and stop device mode operation.
 	_xusb_disable_ep1();
 
 	// Disable device mode.
 	XUSB_DEV_XHCI(XUSB_DEV_XHCI_CTRL) = 0;
+
+	XUSB_PADCTL(XUSB_PADCTL_USB2_VBUS_ID) &= ~PADCTL_USB2_VBUS_ID_VBUS_ON;
+	if (connected)
+		_xusb_xhci_mask_wait(XUSB_DEV_XHCI_PORTSC, XHCI_PORTSC_CCS, 0, 500000);
+
+	if (usbd_xotg->ss_phy_enabled)
+		_xusb_port_set_link_state(XHCI_CFG_DEV_FE_PORTREGSEL_SS, XHCI_PORTSC_PLS_DISABLED);
+	_xusb_port_set_link_state(XHCI_CFG_DEV_FE_PORTREGSEL_HSFS, XHCI_PORTSC_PLS_DISABLED);
 
 	//! TODO: Add only controller support?
 	_xusb_device_power_down();
@@ -2072,15 +2396,34 @@ int xusb_handle_ep0_ctrl_setup(u32 *data)
 
 int xusb_device_ep1_out_read(u8 *buf, u32 len, u32 *bytes_read, u32 sync_tries)
 {
-	if (len > USB_EP_BUFFER_MAX_SIZE)
-		len = USB_EP_BUFFER_MAX_SIZE;
+	normal_trb_t trb = {0};
+
+	if (len > USB_EP_BULK_XUSB_MAX_XFER)
+		len = USB_EP_BULK_XUSB_MAX_XFER;
+
+	// Flush data before transfer.
+	bpmp_cache_clean_range(buf, len);
+	usbd_xotg->dma_out_buf = buf;
+	usbd_xotg->dma_out_len = len;
 
 	int res = USB_RES_OK;
 	usbd_xotg->tx_count[USB_DIR_OUT] = 0;
 	usbd_xotg->tx_bytes[USB_DIR_OUT] = len;
 
-	_xusb_issue_normal_trb(buf, len, USB_DIR_OUT);
-	usbd_xotg->tx_count[USB_DIR_OUT]++;
+	u32 pending = len;
+	do
+	{
+		u32 chunk = MIN(pending, USB_EP_BUFFER_MAX_SIZE);
+		pending -= chunk;
+
+		_xusb_create_normal_trb(&trb, buf, chunk, USB_DIR_OUT);
+		_xusb_queue_trb(USB_EP_BULK_OUT, &trb, pending ? EP_DONT_RING : EP_RING_DOORBELL);
+		usbd_xotg->tx_count[USB_DIR_OUT]++;
+
+		buf += chunk;
+	}
+	while (pending);
+	usbd_xotg->wait_for_event_trb = XUSB_TRB_NORMAL;
 
 	if (sync_tries)
 	{
@@ -2092,7 +2435,7 @@ int xusb_device_ep1_out_read(u8 *buf, u32 len, u32 *bytes_read, u32 sync_tries)
 	}
 
 	// Invalidate data after transfer.
-	bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
+	bpmp_cache_invalidate_range(usbd_xotg->dma_out_buf, usbd_xotg->dma_out_len);
 
 	return res;
 }
@@ -2108,7 +2451,7 @@ int xusb_device_ep1_out_read_big(u8 *buf, u32 len, u32 *bytes_read)
 
 	while (len)
 	{
-		u32 len_ep = MIN(len, USB_EP_BUFFER_MAX_SIZE);
+		u32 len_ep = MIN(len, USB_EP_BULK_XUSB_MAX_XFER);
 
 		int res = xusb_device_ep1_out_read(buf_curr, len_ep, &bytes, USB_XFER_SYNCED_DATA);
 		if (res)
@@ -2132,25 +2475,39 @@ int xusb_device_ep1_out_reading_finish(u32 *pending_bytes, u32 sync_tries)
 		*pending_bytes = res ? 0 : usbd_xotg->tx_bytes[USB_DIR_OUT];
 
 	// Invalidate data after transfer.
-	bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
+	bpmp_cache_invalidate_range(usbd_xotg->dma_out_buf, usbd_xotg->dma_out_len);
 
 	return res;
 }
 
 int xusb_device_ep1_in_write(u8 *buf, u32 len, u32 *bytes_written, u32 sync_tries)
 {
-	if (len > USB_EP_BUFFER_MAX_SIZE)
-		len = USB_EP_BUFFER_MAX_SIZE;
+	normal_trb_t trb = {0};
+
+	if (len > USB_EP_BULK_XUSB_MAX_XFER)
+		len = USB_EP_BULK_XUSB_MAX_XFER;
 
 	// Flush data before transfer.
-	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+	bpmp_cache_clean_range(buf, len);
 
 	int res = USB_RES_OK;
 	usbd_xotg->tx_count[USB_DIR_IN] = 0;
 	usbd_xotg->tx_bytes[USB_DIR_IN] = len;
 
-	_xusb_issue_normal_trb(buf, len, USB_DIR_IN);
-	usbd_xotg->tx_count[USB_DIR_IN]++;
+	u32 pending = len;
+	do
+	{
+		u32 chunk = MIN(pending, USB_EP_BUFFER_MAX_SIZE);
+		pending -= chunk;
+
+		_xusb_create_normal_trb(&trb, buf, chunk, USB_DIR_IN);
+		_xusb_queue_trb(USB_EP_BULK_IN, &trb, pending ? EP_DONT_RING : EP_RING_DOORBELL);
+		usbd_xotg->tx_count[USB_DIR_IN]++;
+
+		buf += chunk;
+	}
+	while (pending);
+	usbd_xotg->wait_for_event_trb = XUSB_TRB_NORMAL;
 
 	if (sync_tries)
 	{
@@ -2191,6 +2548,21 @@ bool xusb_device_get_port_in_sleep()
 	// Ejection heuristic.
 	u32 link_mode = XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) & XHCI_PORTSC_PLS_MASK;
 	return (link_mode == XHCI_PORTSC_PLS_U3);
+}
+
+bool xusb_device_get_port_connected()
+{
+	return XUSB_DEV_XHCI(XUSB_DEV_XHCI_PORTSC) & XHCI_PORTSC_CCS;
+}
+
+bool xusb_device_get_super_speed()
+{
+	return usbd_xotg->port_speed == XUSB_SUPER_SPEED;
+}
+
+bool xusb_device_get_ss_phy_enabled()
+{
+	return usbd_xotg->ss_phy_enabled;
 }
 
 bool xusb_device_class_send_max_lun(u8 max_lun)
@@ -2244,10 +2616,16 @@ void xusb_device_get_ops(usb_ops_t *ops)
 	ops->usbd_end                          = xusb_end;
 	ops->usb_device_init                   = xusb_device_init;
 	ops->usb_device_enumerate              = xusb_device_enumerate;
+	ops->usb_device_enumerate_start        = xusb_device_enumerate_start;
+	ops->usb_device_poll                   = xusb_device_poll;
+	ops->usb_device_get_configured         = xusb_device_get_configured;
 	ops->usb_device_class_send_max_lun     = xusb_device_class_send_max_lun;
 	ops->usb_device_class_send_hid_report  = xusb_device_class_send_hid_report;
 	ops->usb_device_get_suspended          = xusb_device_get_port_in_sleep;
 	ops->usb_device_get_port_in_sleep      = xusb_device_get_port_in_sleep;
+	ops->usb_device_get_port_connected     = xusb_device_get_port_connected;
+	ops->usb_device_get_super_speed        = xusb_device_get_super_speed;
+	ops->usb_device_get_ss_phy_enabled     = xusb_device_get_ss_phy_enabled;
 
 	ops->usb_device_ep1_out_read           = xusb_device_ep1_out_read;
 	ops->usb_device_ep1_out_read_big       = xusb_device_ep1_out_read_big;

@@ -2,6 +2,7 @@
  * USB driver for Tegra X1
  *
  * Copyright (c) 2019-2025 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -130,6 +131,60 @@ static usb_cfg_simple_descr_t usb_other_speed_config_descriptor_ums =
 	.endpoint[1].bInterval        = 0
 };
 
+static usb_cfg_ss_simple_descr_t usb_ss_config_descriptor_ums =
+{
+	/* Configuration descriptor structure */
+	.config.bLength               = 9,
+	.config.bDescriptorType       = USB_DESCRIPTOR_CONFIGURATION,
+	.config.wTotalLength          = sizeof(usb_cfg_ss_simple_descr_t),
+	.config.bNumInterfaces        = 0x01,
+	.config.bConfigurationValue   = 0x01,
+	.config.iConfiguration        = 0x00,
+	.config.bmAttributes          = USB_ATTR_SELF_POWERED | USB_ATTR_BUS_POWERED_RSVD,
+	.config.bMaxPower             = 32 / 8,
+
+	/* Interface descriptor structure */
+	.interface.bLength            = 9,
+	.interface.bDescriptorType    = USB_DESCRIPTOR_INTERFACE,
+	.interface.bInterfaceNumber   = 0,
+	.interface.bAlternateSetting  = 0,
+	.interface.bNumEndpoints      = 2,
+	.interface.bInterfaceClass    = 0x08, // Mass Storage Class.
+	.interface.bInterfaceSubClass = 0x06, // SCSI Transparent Command Set.
+	.interface.bInterfaceProtocol = 0x50, // Bulk-Only Transport.
+	.interface.iInterface         = 0x00,
+
+	/* Endpoint descriptor structure EP1 IN */
+	.endpoint[0].endpoint.bLength          = 7,
+	.endpoint[0].endpoint.bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[0].endpoint.bEndpointAddress = 0x81, // USB_EP_ADDR_BULK_IN.
+	.endpoint[0].endpoint.bmAttributes     = USB_EP_TYPE_BULK,
+	.endpoint[0].endpoint.wMaxPacketSize   = 0x400,
+	.endpoint[0].endpoint.bInterval        = 0x00,
+
+	/* Endpoint companion descriptor structure EP1 IN */
+	.endpoint[0].companion.bLength           = 6,
+	.endpoint[0].companion.bDescriptorType   = USB_DESCRIPTOR_SS_EP_COMPANION,
+	.endpoint[0].companion.bMaxBurst         = 15,
+	.endpoint[0].companion.bmAttributes      = 0,
+	.endpoint[0].companion.wBytesPerInterval = 0,
+
+	/* Endpoint descriptor structure EP1 OUT */
+	.endpoint[1].endpoint.bLength          = 7,
+	.endpoint[1].endpoint.bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[1].endpoint.bEndpointAddress = 0x01, // USB_EP_ADDR_BULK_OUT.
+	.endpoint[1].endpoint.bmAttributes     = USB_EP_TYPE_BULK,
+	.endpoint[1].endpoint.wMaxPacketSize   = 0x400,
+	.endpoint[1].endpoint.bInterval        = 0x00,
+
+	/* Endpoint companion descriptor structure EP1 OUT */
+	.endpoint[1].companion.bLength           = 6,
+	.endpoint[1].companion.bDescriptorType   = USB_DESCRIPTOR_SS_EP_COMPANION,
+	.endpoint[1].companion.bMaxBurst         = 15,
+	.endpoint[1].companion.bmAttributes      = 0,
+	.endpoint[1].companion.wBytesPerInterval = 0
+};
+
 static usb_dev_bot_t usb_device_binary_object_descriptor =
 {
 	.bLength                = 5,
@@ -144,15 +199,14 @@ static usb_dev_bot_t usb_device_binary_object_descriptor =
 	.bmAttributesCap0       = 0,
 
 	/* Device Capability SuperSpeed Descriptor */
-	/* Needed for a USB2.10 device. */
 	.bLengthCap1            = 10,
 	.bDescriptorTypeCap1    = USB_DESCRIPTOR_DEVICE_BINARY_OBJECT_CAP,
 	.bDevCapabilityTypeCap1 = 3,   // USB3.
 	.bmAttributesCap1       = 0,
-	.wSpeedsSupported       = 0x6, // FS | HS.
+	.wSpeedsSupported       = 0xE, // FS | HS | SS.
 	.bFunctionalitySupport  = 1,   // FS and above.
-	.bU1DevExitLat          = 0,
-	.wU2DevExitLat          = 0
+	.bU1DevExitLat          = 1,   // 1us.
+	.wU2DevExitLat          = 500  // 500us.
 };
 
 static u8 usb_lang_id_string_descriptor[4] =
@@ -493,12 +547,107 @@ static usb_cfg_hid_descr_t usb_configuration_descriptor_hid_touch =
 	.endpoint[0].bInterval        = 3,   // 4ms on HS.
 };
 
+static usb_cfg_ss_hid_descr_t usb_ss_config_descriptor_hid_jc =
+{
+	/* Configuration descriptor structure */
+	.config.bLength               = 9,
+	.config.bDescriptorType       = USB_DESCRIPTOR_CONFIGURATION,
+	.config.wTotalLength          = sizeof(usb_cfg_ss_hid_descr_t),
+	.config.bNumInterfaces        = 0x01,
+	.config.bConfigurationValue   = 0x01,
+	.config.iConfiguration        = 0x00,
+	.config.bmAttributes          = USB_ATTR_SELF_POWERED | USB_ATTR_BUS_POWERED_RSVD,
+	.config.bMaxPower             = 32 / 8,
+
+	/* Interface descriptor structure */
+	.interface.bLength            = 9,
+	.interface.bDescriptorType    = USB_DESCRIPTOR_INTERFACE,
+	.interface.bInterfaceNumber   = 0,
+	.interface.bAlternateSetting  = 0,
+	.interface.bNumEndpoints      = 1,
+	.interface.bInterfaceClass    = 0x03, // Human Interface Device Class.
+	.interface.bInterfaceSubClass = 0x00, // No Subclass.
+	.interface.bInterfaceProtocol = 0x00, // None.
+	.interface.iInterface         = 0x00,
+
+	.hid.bLength                  = 9,
+	.hid.bDescriptorType          = USB_DESCRIPTOR_HID,
+	.hid.bcdHID                   = 0x110,
+	.hid.bCountryCode             = 0,
+	.hid.bNumDescriptors          = 1,
+	.hid.bClassDescriptorType     = USB_DESCRIPTOR_HID_REPORT,
+	.hid.bDescriptorLength        = sizeof(hid_report_descriptor_jc),
+
+	/* Endpoint descriptor structure EP1 IN */
+	.endpoint[0].endpoint.bLength          = 7,
+	.endpoint[0].endpoint.bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[0].endpoint.bEndpointAddress = 0x81, // USB_EP_ADDR_BULK_IN.
+	.endpoint[0].endpoint.bmAttributes     = USB_EP_TYPE_INTR,
+	.endpoint[0].endpoint.wMaxPacketSize   = 0x40,
+	.endpoint[0].endpoint.bInterval        = 7,    // 8ms on SS.
+
+	/* Endpoint companion descriptor structure EP1 IN */
+	.endpoint[0].companion.bLength           = 6,
+	.endpoint[0].companion.bDescriptorType   = USB_DESCRIPTOR_SS_EP_COMPANION,
+	.endpoint[0].companion.bMaxBurst         = 0,
+	.endpoint[0].companion.bmAttributes      = 0,
+	.endpoint[0].companion.wBytesPerInterval = 0x40
+};
+
+static usb_cfg_ss_hid_descr_t usb_ss_config_descriptor_hid_touch =
+{
+	/* Configuration descriptor structure */
+	.config.bLength               = 9,
+	.config.bDescriptorType       = USB_DESCRIPTOR_CONFIGURATION,
+	.config.wTotalLength          = sizeof(usb_cfg_ss_hid_descr_t),
+	.config.bNumInterfaces        = 0x01,
+	.config.bConfigurationValue   = 0x01,
+	.config.iConfiguration        = 0x00,
+	.config.bmAttributes          = USB_ATTR_SELF_POWERED | USB_ATTR_BUS_POWERED_RSVD,
+	.config.bMaxPower             = 32 / 8,
+
+	/* Interface descriptor structure */
+	.interface.bLength            = 9,
+	.interface.bDescriptorType    = USB_DESCRIPTOR_INTERFACE,
+	.interface.bInterfaceNumber   = 0,
+	.interface.bAlternateSetting  = 0,
+	.interface.bNumEndpoints      = 1,
+	.interface.bInterfaceClass    = 0x03, // Human Interface Device Class.
+	.interface.bInterfaceSubClass = 0x00, // No Subclass.
+	.interface.bInterfaceProtocol = 0x00, // None.
+	.interface.iInterface         = 0x00,
+
+	.hid.bLength                  = 9,
+	.hid.bDescriptorType          = USB_DESCRIPTOR_HID,
+	.hid.bcdHID                   = 0x111,
+	.hid.bCountryCode             = 0,
+	.hid.bNumDescriptors          = 1,
+	.hid.bClassDescriptorType     = USB_DESCRIPTOR_HID_REPORT,
+	.hid.bDescriptorLength        = sizeof(hid_report_descriptor_touch),
+
+	/* Endpoint descriptor structure EP1 IN */
+	.endpoint[0].endpoint.bLength          = 7,
+	.endpoint[0].endpoint.bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[0].endpoint.bEndpointAddress = 0x81, // USB_EP_ADDR_BULK_IN.
+	.endpoint[0].endpoint.bmAttributes     = USB_EP_TYPE_INTR,
+	.endpoint[0].endpoint.wMaxPacketSize   = 0x40,
+	.endpoint[0].endpoint.bInterval        = 6,    // 4ms on SS.
+
+	/* Endpoint companion descriptor structure EP1 IN */
+	.endpoint[0].companion.bLength           = 6,
+	.endpoint[0].companion.bDescriptorType   = USB_DESCRIPTOR_SS_EP_COMPANION,
+	.endpoint[0].companion.bMaxBurst         = 0,
+	.endpoint[0].companion.bmAttributes      = 0,
+	.endpoint[0].companion.wBytesPerInterval = 0x40
+};
+
 usb_desc_t usb_gadget_ums_descriptors =
 {
 	.dev       = &usb_device_descriptor_ums,
 	.dev_qual  = &usb_device_qualifier_descriptor,
 	.cfg       = &usb_configuration_descriptor_ums,
 	.cfg_other = &usb_other_speed_config_descriptor_ums,
+	.cfg_ss    = &usb_ss_config_descriptor_ums,
 	.dev_bot   = &usb_device_binary_object_descriptor,
 	.vendor    = usb_vendor_string_descriptor_ums,
 	.product   = usb_product_string_descriptor_ums,
@@ -515,6 +664,7 @@ usb_desc_t usb_gadget_hid_jc_descriptors =
 	.dev_qual  = &usb_device_qualifier_descriptor,
 	.cfg       = (usb_cfg_simple_descr_t *)&usb_configuration_descriptor_hid_jc,
 	.cfg_other = NULL,
+	.cfg_ss    = (usb_cfg_ss_simple_descr_t *)&usb_ss_config_descriptor_hid_jc,
 	.dev_bot   = &usb_device_binary_object_descriptor,
 	.vendor    = usb_vendor_string_descriptor_hid,
 	.product   = usb_product_string_descriptor_hid_jc,
@@ -531,6 +681,7 @@ usb_desc_t usb_gadget_hid_touch_descriptors =
 	.dev_qual  = &usb_device_qualifier_descriptor,
 	.cfg       = (usb_cfg_simple_descr_t *)&usb_configuration_descriptor_hid_touch,
 	.cfg_other = NULL,
+	.cfg_ss    = (usb_cfg_ss_simple_descr_t *)&usb_ss_config_descriptor_hid_touch,
 	.dev_bot   = &usb_device_binary_object_descriptor,
 	.vendor    = usb_vendor_string_descriptor_hid,
 	.product   = usb_product_string_descriptor_hid_touch,

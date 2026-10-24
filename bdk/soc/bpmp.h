@@ -74,6 +74,8 @@ typedef enum
 #define BPMP_CLK_DEFAULT_BOOST BPMP_CLK_BIN0_BOOST
 
 void bpmp_mmu_maintenance(u32 op, bool force);
+void bpmp_cache_clean_range(const void *buf, u32 len);
+void bpmp_cache_invalidate_range(const void *buf, u32 len);
 void bpmp_mmu_set_entry(int idx, const bpmp_mmu_entry_t *entry, bool apply);
 void bpmp_mmu_enable();
 void bpmp_mmu_disable();

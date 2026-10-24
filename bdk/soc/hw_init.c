@@ -490,6 +490,9 @@ void hw_deinit(bool keep_display)
 	regulator_5v_disable(REGULATOR_5V_ALL);
 #endif
 
+	// Release the PCIe/USB3 UPHY to the OS.
+	clock_disable_plle();
+
 	// Set DRAM clock to 204MHz.
 	minerva_deinit();
 

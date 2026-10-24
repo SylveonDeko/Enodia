@@ -1651,10 +1651,16 @@ void usb_device_get_ops(usb_ops_t *ops)
 	ops->usbd_end                          = usbd_end;
 	ops->usb_device_init                   = usb_device_init;
 	ops->usb_device_enumerate              = usb_device_enumerate;
+	ops->usb_device_enumerate_start        = NULL;
+	ops->usb_device_poll                   = NULL;
+	ops->usb_device_get_configured         = NULL;
 	ops->usb_device_class_send_max_lun     = usb_device_class_send_max_lun;
 	ops->usb_device_class_send_hid_report  = usb_device_class_send_hid_report;
 	ops->usb_device_get_suspended          = usb_device_get_suspended;
 	ops->usb_device_get_port_in_sleep      = usb_device_get_port_in_sleep;
+	ops->usb_device_get_port_connected     = NULL;
+	ops->usb_device_get_super_speed        = NULL;
+	ops->usb_device_get_ss_phy_enabled     = NULL;
 
 	ops->usb_device_ep1_out_read           = usb_device_ep1_out_read;
 	ops->usb_device_ep1_out_read_big       = usb_device_ep1_out_read_big;

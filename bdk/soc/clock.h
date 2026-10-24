@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2025 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -39,6 +40,7 @@
 #define CLK_RST_CONTROLLER_OSC_FREQ_DET_STATUS 0x5C
 #define CLK_RST_CONTROLLER_PTO_CLK_CNT_CNTL 0x60
 #define CLK_RST_CONTROLLER_PTO_CLK_CNT_STATUS 0x64
+#define CLK_RST_CONTROLLER_PLLE_SS_CNTL 0x68
 #define CLK_RST_CONTROLLER_PLLC_BASE 0x80
 #define CLK_RST_CONTROLLER_PLLC_OUT 0x84
 #define CLK_RST_CONTROLLER_PLLC_MISC 0x88
@@ -142,6 +144,7 @@
 #define CLK_RST_CONTROLLER_AUDIO_SYNC_CLK_I2S0 0x4A0
 #define CLK_RST_CONTROLLER_UTMIP_PLL_CFG3 0x4C0
 #define CLK_RST_CONTROLLER_PLLX_MISC_3 0x518
+#define CLK_RST_CONTROLLER_XUSBIO_PLL_CFG0 0x51C
 #define CLK_RST_CONTROLLER_UTMIPLL_HW_PWRDN_CFG0 0x52C
 #define CLK_RST_CONTROLLER_LVL2_CLK_GATE_OVRE 0x554
 #define CLK_RST_CONTROLLER_SPARE_REG0 0x55C
@@ -159,12 +162,14 @@
 #define CLK_RST_CONTROLLER_CLK_SOURCE_EMC_DLL 0x664
 #define CLK_RST_CONTROLLER_CLK_SOURCE_UART_FST_MIPI_CAL 0x66C
 #define CLK_RST_CONTROLLER_CLK_SOURCE_VIC 0x678
+#define CLK_RST_CONTROLLER_PLLP_MISC1 0x680
 #define CLK_RST_CONTROLLER_CLK_SOURCE_SDMMC_LEGACY_TM 0x694
 #define CLK_RST_CONTROLLER_CLK_SOURCE_NVDEC 0x698
 #define CLK_RST_CONTROLLER_CLK_SOURCE_NVJPG 0x69C
 #define CLK_RST_CONTROLLER_CLK_SOURCE_NVENC 0x6A0
 #define CLK_RST_CONTROLLER_CLK_SOURCE_APE 0x6C0
 #define CLK_RST_CONTROLLER_CLK_SOURCE_USB2_HSIC_TRK 0x6CC
+#define CLK_RST_CONTROLLER_PEX_SATA_USB_RX_BYP 0x6D0
 #define CLK_RST_CONTROLLER_SE_SUPER_CLK_DIVIDER 0x704
 #define CLK_RST_CONTROLLER_CLK_SOURCE_UARTAPE 0x710
 
@@ -197,6 +202,44 @@
 #define PLLC4_MISC_EN_LCKDET BIT(30)
 
 #define UTMIPLL_LOCK         BIT(31)
+
+#define PLLE_BASE_LOCK_OVERRIDE  BIT(30)
+#define PLLE_BASE_ENABLE         BIT(31)
+#define PLLE_BASE_DIVM_MASK      0xFF
+#define PLLE_BASE_DIVN_MASK      (0xFF << 8)
+#define PLLE_BASE_DIVP_MASK      (0x1F << 24)
+#define PLLE_BASE_DIVCML_MASK    (0xF << 24)
+#define PLLE_BASE_DIVCML_SHIFT   24
+#define PLLE_MISC_VREG_CTRL_MASK (3 << 2)
+#define PLLE_MISC_VREG_BG_MASK   (3 << 4)
+#define PLLE_MISC_PLLE_PTS       BIT(8)
+#define PLLE_MISC_LOCK_ENABLE    BIT(9)
+#define PLLE_MISC_LOCK           BIT(11)
+#define PLLE_MISC_IDDQ_SW_VALUE  BIT(13)
+#define PLLE_MISC_IDDQ_SW_CTRL   BIT(14)
+#define PLLE_AUX_USE_LOCKDET     BIT(3)
+#define PLLE_AUX_ENABLE_SWCTL    BIT(4)
+#define PLLE_AUX_SS_SWCTL        BIT(6)
+#define PLLE_AUX_SEQ_ENABLE      BIT(24)
+#define PLLE_AUX_SS_SEQ_INCLUDE  BIT(31)
+#define PLLE_SS_CNTL_BYPASS_SS   BIT(10)
+#define PLLE_SS_CNTL_INTERP_RST  BIT(11)
+#define PLLE_SS_CNTL_SSC_BYP     BIT(12)
+#define PLLE_SS_CNTL_CENTER      BIT(14)
+#define PLLE_SS_CNTL_INVERT      BIT(15)
+#define PLLE_SS_CNTL_COEFF_MASK  (0x1FF | (0xFF << 16) | (0x3F << 24))
+
+#define XUSBIO_PLL_CFG0_PADPLL_RESET_SWCTL BIT(0)
+#define XUSBIO_PLL_CFG0_CLK_ENABLE_SWCTL   BIT(2)
+#define XUSBIO_PLL_CFG0_PADPLL_USE_LOCKDET BIT(6)
+#define XUSBIO_PLL_CFG0_PADPLL_SLEEP_IDDQ  BIT(13)
+#define XUSBIO_PLL_CFG0_SEQ_ENABLE         BIT(24)
+
+#define PLLP_MISC1_XUSB_EN   BIT(28)
+#define PLLP_MISC1_HSIO_EN   BIT(29)
+
+#define UPHY_MGMT_CLK_DIV_MASK 0xFF
+#define UPHY_MGMT_CLK_ENABLE   BIT(8)
 
 /*! Clock source */
 #define CLK_SRC_DIV(d)     ((d) ? ((u32)(((d) - 1) * 2)) : 0)
@@ -740,6 +783,13 @@ void clock_disable_pllc();
 void clock_enable_pllu();
 void clock_disable_pllu();
 void clock_enable_utmipll();
+int  clock_enable_plle();
+void clock_enable_plle_hw_sequence();
+void clock_disable_plle();
+void clock_reset_xusbio_pll_control();
+void clock_enable_xusbio_pll_hw_control();
+void clock_enable_xusbio_pll_hw_sequence();
+void clock_enable_uphy_mgmt_clk();
 
 void clock_sdmmc_config_clock_source(u32 *pclock, u32 id, u32 clock);
 void clock_sdmmc_get_card_clock_div(u32 *pclock, u16 *pdivisor, u32 type);

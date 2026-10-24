@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -662,6 +663,127 @@ void clock_enable_utmipll()
 		usleep(1);
 		retries--;
 	}
+}
+
+int clock_enable_plle()
+{
+	if (CLOCK(CLK_RST_CONTROLLER_PLLE_AUX) & PLLE_AUX_SEQ_ENABLE)
+		return 0;
+
+	bool tegra_t210 = hw_get_chip_id() == GP_HIDREV_MAJOR_T210;
+
+	CLOCK(CLK_RST_CONTROLLER_PLLE_BASE) &= ~PLLE_BASE_LOCK_OVERRIDE;
+
+	u32 misc = CLOCK(CLK_RST_CONTROLLER_PLLE_MISC);
+	misc |= PLLE_MISC_LOCK_ENABLE | PLLE_MISC_IDDQ_SW_CTRL | PLLE_MISC_PLLE_PTS;
+	misc &= ~(PLLE_MISC_IDDQ_SW_VALUE | PLLE_MISC_VREG_BG_MASK | PLLE_MISC_VREG_CTRL_MASK);
+	CLOCK(CLK_RST_CONTROLLER_PLLE_MISC) = misc;
+	usleep(5);
+
+	CLOCK(CLK_RST_CONTROLLER_PLLE_SS_CNTL) |= PLLE_SS_CNTL_BYPASS_SS | PLLE_SS_CNTL_INTERP_RST | PLLE_SS_CNTL_SSC_BYP;
+
+	u32 base = CLOCK(CLK_RST_CONTROLLER_PLLE_BASE);
+	base &= ~(PLLE_BASE_DIVP_MASK | PLLE_BASE_DIVCML_MASK | PLLE_BASE_DIVN_MASK | PLLE_BASE_DIVM_MASK);
+	base |= (14 << PLLE_BASE_DIVCML_SHIFT) | (125 << 8) | 2;
+	CLOCK(CLK_RST_CONTROLLER_PLLE_BASE) = base;
+	usleep(1);
+
+	CLOCK(CLK_RST_CONTROLLER_PLLE_BASE) |= PLLE_BASE_ENABLE;
+
+	u32 retries = 1000;
+	while (!(CLOCK(CLK_RST_CONTROLLER_PLLE_MISC) & PLLE_MISC_LOCK))
+	{
+		if (!retries)
+			return 1;
+
+		usleep(1);
+		retries--;
+	}
+
+	u32 ss_cntl = CLOCK(CLK_RST_CONTROLLER_PLLE_SS_CNTL);
+	ss_cntl &= ~(PLLE_SS_CNTL_CENTER | PLLE_SS_CNTL_INVERT | PLLE_SS_CNTL_COEFF_MASK);
+	ss_cntl |= tegra_t210 ? (0x21 | (1 << 16) | (0x23 << 24)) : (0x25 | (1 << 16) | (0x20 << 24));
+	CLOCK(CLK_RST_CONTROLLER_PLLE_SS_CNTL) = ss_cntl;
+	ss_cntl &= ~(PLLE_SS_CNTL_SSC_BYP | PLLE_SS_CNTL_BYPASS_SS);
+	CLOCK(CLK_RST_CONTROLLER_PLLE_SS_CNTL) = ss_cntl;
+	usleep(1);
+	ss_cntl &= ~PLLE_SS_CNTL_INTERP_RST;
+	CLOCK(CLK_RST_CONTROLLER_PLLE_SS_CNTL) = ss_cntl;
+	usleep(1);
+
+	return 0;
+}
+
+void clock_enable_plle_hw_sequence()
+{
+	if (CLOCK(CLK_RST_CONTROLLER_PLLE_AUX) & PLLE_AUX_SEQ_ENABLE)
+		return;
+
+	CLOCK(CLK_RST_CONTROLLER_PLLE_MISC) &= ~PLLE_MISC_IDDQ_SW_CTRL;
+
+	u32 aux = CLOCK(CLK_RST_CONTROLLER_PLLE_AUX);
+	aux |= PLLE_AUX_USE_LOCKDET | PLLE_AUX_SS_SEQ_INCLUDE;
+	aux &= ~(PLLE_AUX_ENABLE_SWCTL | PLLE_AUX_SS_SWCTL);
+	CLOCK(CLK_RST_CONTROLLER_PLLE_AUX) = aux;
+	usleep(1);
+
+	CLOCK(CLK_RST_CONTROLLER_PLLE_AUX) = aux | PLLE_AUX_SEQ_ENABLE;
+	usleep(1);
+}
+
+void clock_disable_plle()
+{
+	if (!(CLOCK(CLK_RST_CONTROLLER_PLLE_BASE) & PLLE_BASE_ENABLE) && !(CLOCK(CLK_RST_CONTROLLER_PLLE_AUX) & PLLE_AUX_SEQ_ENABLE))
+		return;
+
+	// Return PLLE and the UPHY PLL to reset state.
+	clock_reset_xusbio_pll_control();
+
+	CLOCK(CLK_RST_CONTROLLER_PLLE_AUX) &= ~PLLE_AUX_SEQ_ENABLE;
+	usleep(1);
+
+	CLOCK(CLK_RST_CONTROLLER_PLLE_BASE) &= ~PLLE_BASE_ENABLE;
+	CLOCK(CLK_RST_CONTROLLER_PLLE_MISC) |= PLLE_MISC_IDDQ_SW_CTRL | PLLE_MISC_IDDQ_SW_VALUE;
+	usleep(1);
+
+	CLOCK(CLK_RST_CONTROLLER_RST_DEV_Y_SET) = BIT(CLK_Y_PEX_USB_UPHY);
+	CLOCK(CLK_RST_CONTROLLER_RST_DEV_W_SET) = BIT(CLK_W_XUSB_PADCTL);
+}
+
+void clock_reset_xusbio_pll_control()
+{
+	u32 cfg = CLOCK(CLK_RST_CONTROLLER_XUSBIO_PLL_CFG0);
+	cfg &= ~(XUSBIO_PLL_CFG0_SEQ_ENABLE | XUSBIO_PLL_CFG0_PADPLL_USE_LOCKDET | XUSBIO_PLL_CFG0_PADPLL_SLEEP_IDDQ);
+	cfg |= XUSBIO_PLL_CFG0_CLK_ENABLE_SWCTL | XUSBIO_PLL_CFG0_PADPLL_RESET_SWCTL;
+	CLOCK(CLK_RST_CONTROLLER_XUSBIO_PLL_CFG0) = cfg;
+	usleep(1);
+}
+
+void clock_enable_xusbio_pll_hw_control()
+{
+	u32 cfg = CLOCK(CLK_RST_CONTROLLER_XUSBIO_PLL_CFG0);
+	cfg &= ~(XUSBIO_PLL_CFG0_CLK_ENABLE_SWCTL | XUSBIO_PLL_CFG0_PADPLL_RESET_SWCTL);
+	cfg |= XUSBIO_PLL_CFG0_PADPLL_USE_LOCKDET | XUSBIO_PLL_CFG0_PADPLL_SLEEP_IDDQ;
+	CLOCK(CLK_RST_CONTROLLER_XUSBIO_PLL_CFG0) = cfg;
+}
+
+void clock_enable_xusbio_pll_hw_sequence()
+{
+	CLOCK(CLK_RST_CONTROLLER_XUSBIO_PLL_CFG0) |= XUSBIO_PLL_CFG0_SEQ_ENABLE;
+}
+
+void clock_enable_uphy_mgmt_clk()
+{
+	CLOCK(CLK_RST_CONTROLLER_PLLP_MISC1) |= PLLP_MISC1_HSIO_EN | PLLP_MISC1_XUSB_EN;
+
+	// The UPHY management clock only exists on T210B01.
+	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210)
+		return;
+
+	CLOCK(CLK_RST_CONTROLLER_PEX_SATA_USB_RX_BYP) = (CLOCK(CLK_RST_CONTROLLER_PEX_SATA_USB_RX_BYP) & ~UPHY_MGMT_CLK_DIV_MASK) | 6;
+	usleep(2);
+	CLOCK(CLK_RST_CONTROLLER_PEX_SATA_USB_RX_BYP) |= UPHY_MGMT_CLK_ENABLE;
+	usleep(2);
 }
 
 static int _clock_sdmmc_in_reset(u32 id)

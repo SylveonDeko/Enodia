@@ -2,6 +2,7 @@
  * Enhanced & eXtensible USB Device (EDCI & XDCI) driver for Tegra X1
  *
  * Copyright (c) 2019-2025 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -29,6 +30,7 @@
 #define USB_EP_BUFFER_4_TD      (USB_TD_BUFFER_MAX_SIZE * 4)
 #define USB_EP_BUFFER_MAX_SIZE  (USB_EP_BUFFER_4_TD)
 #define USB_EP_BUFFER_ALIGN     (USB_TD_BUFFER_PAGE_SIZE)
+#define USB_EP_BULK_XUSB_MAX_XFER (USB_EP_BUFFER_MAX_SIZE * 63)
 
 #define USB_XFER_START        0
 #define USB_XFER_SYNCED_ENUM  1000000 // ~2s.
@@ -89,6 +91,8 @@ typedef enum {
 
 	USB_STATUS_DEV_SELF_POWERED = 1,
 	USB_STATUS_DEV_REMOTE_WAKE  = 2,
+	USB_STATUS_DEV_U1_ENABLE    = 4,
+	USB_STATUS_DEV_U2_ENABLE    = 8,
 } usb_set_clear_feature_req_t;
 
 typedef enum {
@@ -118,7 +122,8 @@ typedef enum {
 	USB_REQUEST_GET_INTERFACE     = 10,
 	USB_REQUEST_SET_INTERFACE     = 11,
 	USB_REQUEST_SYNCH_FRAME       = 12,
-	USB_REQUEST_SET_SEL           = 13,
+	USB_REQUEST_SET_SEL           = 48,
+	USB_REQUEST_SET_ISOCH_DELAY   = 49,
 
 	USB_REQUEST_GET_MS_DESCRIPTOR = 0x99,
 
@@ -133,6 +138,9 @@ typedef enum {
 	USB_FEATURE_ENDPOINT_HALT        = 0,
 	USB_FEATURE_DEVICE_REMOTE_WAKEUP = 1,
 	USB_FEATURE_TEST_MODE            = 2,
+	USB_FEATURE_U1_ENABLE            = 48,
+	USB_FEATURE_U2_ENABLE            = 49,
+	USB_FEATURE_FUNCTION_SUSPEND     = 0,
 } usb_get_status_req_t;
 
 typedef enum _usb_error_t
@@ -174,6 +182,9 @@ typedef struct _usb_ops_t
 	void (*usbd_end)(bool, bool);
 	int  (*usb_device_init)();
 	int  (*usb_device_enumerate)(usb_gadget_type);
+	int  (*usb_device_enumerate_start)(usb_gadget_type);
+	int  (*usb_device_poll)(u32);
+	bool (*usb_device_get_configured)();
 
 	int  (*usb_device_class_send_max_lun)(u8);
 	int  (*usb_device_class_send_hid_report)(void *, u32);
@@ -185,6 +196,9 @@ typedef struct _usb_ops_t
 	int  (*usb_device_ep1_in_writing_finish)(u32 *, u32);
 	bool (*usb_device_get_suspended)();
 	bool (*usb_device_get_port_in_sleep)();
+	bool (*usb_device_get_port_connected)();
+	bool (*usb_device_get_super_speed)();
+	bool (*usb_device_get_ss_phy_enabled)();
 } usb_ops_t;
 
 typedef struct _usb_ctxt_t
