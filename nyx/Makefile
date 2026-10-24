@@ -27,7 +27,7 @@ TRACK_LDFLAGS = $(BUILDDIR)/.ldflags
 
 # Main and graphics.
 OBJS =  start exception_handlers nyx heap gfx \
-		gui gui_info gui_tools gui_options gui_bt gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
+		gui gui_info gui_tools gui_options gui_bt gui_dock gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
 		fe_emummc_tools fe_emmc_tools
 
 # Hardware.

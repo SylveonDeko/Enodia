@@ -25,6 +25,7 @@
 #include "gui_info.h"
 #include "gui_options.h"
 #include "gui_bt.h"
+#include "gui_dock.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
 #include "../gfx/logos-gui.h"
@@ -2744,6 +2745,9 @@ void nyx_load_and_run()
 
 		nyx_bt_init();
 	}
+
+	nyx_dock_init();
+
 	lv_indev_drv_t indev_drv_jc;
 	lv_indev_drv_init(&indev_drv_jc);
 	indev_drv_jc.type = LV_INDEV_TYPE_POINTER;
