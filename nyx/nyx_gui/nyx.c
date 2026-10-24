@@ -370,7 +370,8 @@ static void _show_errors(int sd_error)
 			WPRINTF("DABRT");
 			break;
 		}
-		gfx_puts("\n");
+		u32 *excp_regs = (u32 *)EXCP_REGS_ADDR;
+		gfx_printf("\nR0 %08X R1 %08X R2 %08X R3 %08X\nSP %08X LR %08X\n", excp_regs[0], excp_regs[1], excp_regs[2], excp_regs[3], excp_regs[4], excp_regs[5]);
 
 		// Clear the exception.
 		*excp_lr = 0;

@@ -40,6 +40,8 @@
 #define  IPL_RELOC_SZ            0x10
 #define EXCP_STORAGE_ADDR  0x4003FF10
 #define  EXCP_STORAGE_SZ         0x10
+#define EXCP_REGS_ADDR     0x40030900 // R0-R3, SP_sys, LR_sys.
+#define  EXCP_REGS_SZ            0x18
 
 /* --- DRAM START --- */
 #define DRAM_START     0x80000000
