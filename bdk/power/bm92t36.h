@@ -36,7 +36,20 @@ typedef struct _usb_pd_objects_t
 	usb_pd_object_t selected_pdo;
 } usb_pd_objects_t;
 
+enum
+{
+	BM92T36_DOCK_NONE,
+	BM92T36_DOCK_NEGOTIATING,
+	BM92T36_DOCK_DP_READY,
+	BM92T36_DOCK_OTHER,
+	BM92T36_DOCK_FAILED
+};
+
 int  bm92t36_get_version(u32 *value);
 void bm92t36_get_source_info(bool *inserted, usb_pd_objects_t *usb_pd);
+
+// Non blocking, call periodically. Brings the official dock into DisplayPort mode.
+int  bm92t36_dock_poll();
+u32  bm92t36_dock_lanes();
 
 #endif
