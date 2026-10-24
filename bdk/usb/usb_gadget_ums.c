@@ -27,6 +27,8 @@
 #include <soc/hw_init.h>
 #include <soc/timer.h>
 #include <soc/t210.h>
+#include <sec/se.h>
+#include <storage/emmc.h>
 #include <storage/sd.h>
 #include <storage/sdmmc.h>
 #include <storage/sdmmc_driver.h>
@@ -54,12 +56,14 @@
 #define UMS_DISK_LBA_SHIFT 9
 #define UMS_DISK_LBA_SIZE  (1 << UMS_DISK_LBA_SHIFT)
 
-#define UMS_DISK_MAX_IO_TRANSFER_64K (USB_EP_BUFFER_MAX_SIZE >> UMS_DISK_LBA_SHIFT)
-#define UMS_DISK_MAX_IO_TRANSFER_32K (UMS_DISK_MAX_IO_TRANSFER_64K / 2)
+#define UMS_DISK_MAX_IO_TRANSFER_256K (UMS_DISK_MAX_IO_TRANSFER_64K * 4)
+#define UMS_DISK_MAX_IO_TRANSFER_64K  (USB_EP_BUFFER_MAX_SIZE >> UMS_DISK_LBA_SHIFT)
+#define UMS_DISK_MAX_IO_TRANSFER_32K  (UMS_DISK_MAX_IO_TRANSFER_64K / 2)
 
 #define UMS_SCSI_TRANSFER_512K (0x80000 >> UMS_DISK_LBA_SHIFT)
 
 #define UMS_EP_OUT_MAX_XFER (USB_EP_BULK_OUT_MAX_XFER)
+#define UMS_DISK_WRITE_XFER_1M (UMS_DISK_MAX_IO_TRANSFER_256K << (UMS_DISK_LBA_SHIFT + 2))
 
 // Length of a SCSI Command Data Block.
 #define SCSI_MAX_CMD_SZ 16
@@ -439,6 +443,24 @@ static void _reset_buffer(bulk_ctxt_t *bulk_ctxt, u32 ep)
  *  --.- --/-,  23.8 MB/s,  27.2 MB/s, 25.8 MB/s, 17.5 MB/s - SCSI  64KB, Concurrency.
  */
 
+#define UMS_RCACHE_SLOT_SZ      (UMS_RCACHE_SZ / 2)
+#define UMS_RCACHE_SLOT_SECTORS (UMS_RCACHE_SLOT_SZ >> UMS_DISK_LBA_SHIFT)
+
+typedef struct _ums_rcache_t
+{
+	u8  *slot_buf[2];
+	u32  slot;
+	u32  lba;
+	u32  sectors;
+	bool valid;
+	bool reading;
+} ums_rcache_t;
+
+static ums_rcache_t rcache;
+
+static void _rcache_wait(usbd_gadget_ums_t *ums);
+static void _rcache_start(usbd_gadget_ums_t *ums, u32 lba, u32 sectors);
+
 static int _scsi_read(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
 	u32 lba_offset;
@@ -473,9 +495,38 @@ static int _scsi_read(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 	if (!amount_left)
 		return UMS_RES_IO_ERROR; // No default reply.
 
+	u32 total_sectors = amount_left;
+
+	if (rcache.valid || rcache.reading)
+	{
+		u32  end = lba_offset + amount_left;
+		bool hit = lba_offset >= rcache.lba && end <= rcache.lba + rcache.sectors;
+		_rcache_wait(ums);
+		if (hit && rcache.valid)
+		{
+			ums->residue -= amount_left << UMS_DISK_LBA_SHIFT;
+
+			bulk_ctxt->bulk_in_length    = amount_left << UMS_DISK_LBA_SHIFT;
+			bulk_ctxt->bulk_in_buf_state = BUF_STATE_FULL;
+			bulk_ctxt->bulk_in_buf       = rcache.slot_buf[rcache.slot] + ((lba_offset - rcache.lba) << UMS_DISK_LBA_SHIFT);
+
+			if (end == rcache.lba + rcache.sectors)
+			{
+				rcache.valid = false;
+				_rcache_start(ums, end, rcache.sectors);
+			}
+
+			return UMS_RES_IO_ERROR; // No default reply.
+		}
+		rcache.valid = false;
+	}
+
 	// Limit IO transfers based on request for faster concurrent reads.
 	u32 max_io_transfer = (amount_left >= UMS_SCSI_TRANSFER_512K) ?
 						  UMS_DISK_MAX_IO_TRANSFER_64K : UMS_DISK_MAX_IO_TRANSFER_32K;
+
+	if (ums->xusb && amount_left >= UMS_SCSI_TRANSFER_512K)
+		max_io_transfer = UMS_DISK_MAX_IO_TRANSFER_256K;
 
 	while (true)
 	{
@@ -523,7 +574,11 @@ static int _scsi_read(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 		// Last SDMMC read. Last part will be sent by the finish reply function.
 		if (!amount_left)
+		{
+			if (total_sectors >= UMS_SCSI_TRANSFER_512K)
+				_rcache_start(ums, lba_offset, total_sectors);
 			break;
+		}
 
 		// Start the USB transfer.
 		_transfer_start(ums, bulk_ctxt, bulk_ctxt->bulk_in, USB_XFER_START);
@@ -538,10 +593,321 @@ static int _scsi_read(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 /*
  * Writes are another story.
- * Tests showed that big writes are faster than concurrent 32K usb reads + writes.
- * The only thing that can help here is caching the writes. But for the simplicity
- * of this implementation it will not be implemented yet.
+ * On USB2 big writes are faster than concurrent 32K usb reads + writes.
  */
+
+#define UMS_WCACHE_SLOT_SZ      (UMS_WCACHE_SZ / 2)
+#define UMS_WCACHE_SLOT_SECTORS (UMS_WCACHE_SLOT_SZ >> UMS_DISK_LBA_SHIFT)
+#define UMS_WCACHE_WRITE_SECTORS (SZ_2M >> UMS_DISK_LBA_SHIFT)
+
+typedef struct _ums_wcache_t
+{
+	u8  *slot_buf[2];
+	u32  slot;
+	u32  lba;
+	u32  sectors;
+	u32  flush_slot;
+	u32  flush_lba;
+	u32  flush_sectors;
+	bool flush_pending;
+	u32  writing_slot;
+	u32  writing_lba;
+	u32  writing_sectors;
+	u32  writing_done;
+	bool writing;
+	bool hold;
+} ums_wcache_t;
+
+static ums_wcache_t wcache;
+
+static void _wcache_init()
+{
+	memset(&wcache, 0, sizeof(wcache));
+	wcache.slot_buf[0] = (u8 *)UMS_WCACHE_ADDR;
+	wcache.slot_buf[1] = (u8 *)UMS_WCACHE_ADDR + UMS_WCACHE_SLOT_SZ;
+}
+
+static void _wcache_write(usbd_gadget_ums_t *ums, u32 slot, u32 lba, u32 sectors)
+{
+	if (!sectors)
+		return;
+
+	if (sdmmc_storage_write(ums->lun.storage, ums->lun.offset + lba, sectors, wcache.slot_buf[slot]))
+	{
+		ums->set_text(ums->label, "#FFDD00 Error:# SDMMC Write!");
+		ums->lun.sense_data      = SS_WRITE_ERROR;
+		ums->lun.sense_data_info = lba;
+		ums->lun.info_valid      = 1;
+	}
+}
+
+static void _wcache_write_next(usbd_gadget_ums_t *ums)
+{
+	u32 left = wcache.writing_sectors - wcache.writing_done;
+	u32 sectors = MIN(left, UMS_WCACHE_WRITE_SECTORS);
+	u32 lba = wcache.writing_lba + wcache.writing_done;
+	u8 *buf = wcache.slot_buf[wcache.writing_slot] + (wcache.writing_done << UMS_DISK_LBA_SHIFT);
+
+	_rcache_wait(ums);
+	if (!sdmmc_storage_write_start(ums->lun.storage, ums->lun.offset + lba, sectors, buf))
+	{
+		wcache.writing_done += sectors;
+		return;
+	}
+
+	if (sdmmc_storage_write(ums->lun.storage, ums->lun.offset + lba, left, buf))
+	{
+		ums->set_text(ums->label, "#FFDD00 Error:# SDMMC Write!");
+		ums->lun.sense_data      = SS_WRITE_ERROR;
+		ums->lun.sense_data_info = lba;
+		ums->lun.info_valid      = 1;
+	}
+	wcache.writing_done = wcache.writing_sectors;
+	wcache.writing      = false;
+}
+
+static void _wcache_poll(usbd_gadget_ums_t *ums)
+{
+	if (!wcache.writing || !ums->lun.storage->sdmmc->async_active)
+		return;
+
+	int res = sdmmc_storage_write_poll(ums->lun.storage);
+	if (res == SDMMC_ASYNC_PENDING)
+		return;
+
+	if (res)
+	{
+		ums->set_text(ums->label, "#FFDD00 Error:# SDMMC Write!");
+		ums->lun.sense_data      = SS_WRITE_ERROR;
+		ums->lun.sense_data_info = wcache.writing_lba;
+		ums->lun.info_valid      = 1;
+	}
+
+	if (wcache.writing_done == wcache.writing_sectors)
+		wcache.writing = false;
+	else if (!wcache.hold)
+		_wcache_write_next(ums);
+}
+
+static void _wcache_hold(usbd_gadget_ums_t *ums)
+{
+	wcache.hold = true;
+	while (wcache.writing && ums->lun.storage->sdmmc->async_active)
+		_wcache_poll(ums);
+}
+
+static void _wcache_resume(usbd_gadget_ums_t *ums)
+{
+	wcache.hold = false;
+	if (wcache.writing && !ums->lun.storage->sdmmc->async_active)
+		_wcache_write_next(ums);
+}
+
+static void _wcache_wait(usbd_gadget_ums_t *ums)
+{
+	wcache.hold = false;
+	while (wcache.writing)
+	{
+		if (!ums->lun.storage->sdmmc->async_active)
+			_wcache_write_next(ums);
+		_wcache_poll(ums);
+	}
+}
+
+static void _wcache_flush_start(usbd_gadget_ums_t *ums)
+{
+	if (!wcache.flush_pending)
+		return;
+
+	_wcache_wait(ums);
+
+	wcache.flush_pending   = false;
+	wcache.writing_slot    = wcache.flush_slot;
+	wcache.writing_lba     = wcache.flush_lba;
+	wcache.writing_sectors = wcache.flush_sectors;
+	wcache.writing_done    = 0;
+	wcache.writing         = true;
+	_wcache_write_next(ums);
+}
+
+static void _wcache_flush_pending(usbd_gadget_ums_t *ums)
+{
+	_wcache_flush_start(ums);
+	_wcache_wait(ums);
+}
+
+static void _wcache_flush(usbd_gadget_ums_t *ums)
+{
+	_wcache_flush_pending(ums);
+	_wcache_write(ums, wcache.slot, wcache.lba, wcache.sectors);
+	wcache.sectors = 0;
+}
+
+static bool _wcache_overlaps(u32 lba, u32 sectors)
+{
+	if (wcache.sectors && lba < wcache.lba + wcache.sectors && wcache.lba < lba + sectors)
+		return true;
+	if (wcache.flush_pending && lba < wcache.flush_lba + wcache.flush_sectors && wcache.flush_lba < lba + sectors)
+		return true;
+	if (wcache.writing && lba < wcache.writing_lba + wcache.writing_sectors && wcache.writing_lba < lba + sectors)
+		return true;
+	return false;
+}
+
+static void _rcache_init()
+{
+	memset(&rcache, 0, sizeof(rcache));
+	rcache.slot_buf[0] = (u8 *)UMS_RCACHE_ADDR;
+	rcache.slot_buf[1] = (u8 *)UMS_RCACHE_ADDR + UMS_RCACHE_SLOT_SZ;
+}
+
+static void _rcache_poll(usbd_gadget_ums_t *ums)
+{
+	if (!rcache.reading)
+		return;
+
+	int res = sdmmc_storage_read_poll(ums->lun.storage);
+	if (res == SDMMC_ASYNC_PENDING)
+		return;
+
+	rcache.reading = false;
+	rcache.valid   = !res;
+}
+
+static void _rcache_wait(usbd_gadget_ums_t *ums)
+{
+	while (rcache.reading)
+		_rcache_poll(ums);
+}
+
+static void _rcache_invalidate(usbd_gadget_ums_t *ums, u32 lba, u32 sectors)
+{
+	if (!rcache.valid && !rcache.reading)
+		return;
+
+	if (lba < rcache.lba + rcache.sectors && rcache.lba < lba + sectors)
+	{
+		_rcache_wait(ums);
+		rcache.valid = false;
+	}
+}
+
+static void _rcache_start(usbd_gadget_ums_t *ums, u32 lba, u32 sectors)
+{
+	if (!ums->xusb || !sectors || sectors > UMS_RCACHE_SLOT_SECTORS || sectors > ums->lun.num_sectors - lba)
+		return;
+
+	if (_wcache_overlaps(lba, sectors) || ums->lun.storage->sdmmc->async_active)
+		return;
+
+	rcache.slot   ^= 1;
+	rcache.lba     = lba;
+	rcache.sectors = sectors;
+	rcache.valid   = false;
+	rcache.reading = !sdmmc_storage_read_start(ums->lun.storage, ums->lun.offset + lba, sectors, rcache.slot_buf[rcache.slot]);
+}
+
+static bool _scsi_write_cached(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt, u32 lba_offset)
+{
+	u32 amount  = ums->data_size_from_cmnd;
+	u32 sectors = amount >> UMS_DISK_LBA_SHIFT;
+
+	if (!ums->xusb || !sectors || (amount & (UMS_DISK_LBA_SIZE - 1)) || sectors > UMS_WCACHE_SLOT_SECTORS)
+		return false;
+
+	if (sectors > ums->lun.num_sectors - lba_offset)
+		return false;
+
+	if (wcache.sectors && (lba_offset != wcache.lba + wcache.sectors || wcache.sectors + sectors > UMS_WCACHE_SLOT_SECTORS))
+		_wcache_flush(ums);
+
+	if (!wcache.sectors)
+		wcache.lba = lba_offset;
+
+	u8 *out_buf = bulk_ctxt->bulk_out_buf;
+	bulk_ctxt->bulk_out_buf    = wcache.slot_buf[wcache.slot] + (wcache.sectors << UMS_DISK_LBA_SHIFT);
+	bulk_ctxt->bulk_out_length = amount;
+	ums->usb_amount_left      -= amount;
+
+	if (wcache.writing && wcache.writing_slot == wcache.slot)
+		_wcache_wait(ums);
+	_transfer_start(ums, bulk_ctxt, bulk_ctxt->bulk_out, USB_XFER_START);
+	_wcache_flush_start(ums);
+	do
+	{
+		_wcache_poll(ums);
+		bulk_ctxt->bulk_out_status = usb_ops.usb_device_ep1_out_reading_finish(&bulk_ctxt->bulk_out_length_actual, 100);
+	} while (bulk_ctxt->bulk_out_status == USB_ERROR_TIMEOUT);
+
+	if (bulk_ctxt->bulk_out_status == USB_ERROR_XFER_ERROR)
+	{
+		ums->set_text(ums->label, "#FFDD00 Error:# EP OUT transfer!");
+		_flush_endpoint(bulk_ctxt->bulk_out);
+	}
+
+	bulk_ctxt->bulk_out_buf_state = BUF_STATE_EMPTY;
+	bulk_ctxt->bulk_out_buf       = out_buf;
+
+	if (bulk_ctxt->bulk_out_status)
+	{
+		ums->lun.sense_data      = SS_COMMUNICATION_FAILURE;
+		ums->lun.sense_data_info = lba_offset;
+		ums->lun.info_valid      = 1;
+		return true;
+	}
+
+	if (bulk_ctxt->bulk_out_length_actual < amount)
+	{
+		ums->set_text(ums->label, "#FFDD00 Error:# Empty Write!");
+		ums->short_packet_received = 1;
+		return true;
+	}
+
+	wcache.sectors += sectors;
+	ums->residue   -= amount;
+
+	if (wcache.sectors == UMS_WCACHE_SLOT_SECTORS)
+	{
+		wcache.flush_slot    = wcache.slot;
+		wcache.flush_lba     = wcache.lba;
+		wcache.flush_sectors = wcache.sectors;
+		wcache.flush_pending = true;
+		wcache.slot    ^= 1;
+		wcache.sectors  = 0;
+	}
+
+	return true;
+}
+
+static bool _scsi_write_request(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt, u32 *usb_lba_offset, u32 *amount_left_to_req, u8 *buf, u32 max_xfer)
+{
+	// Limit write to max supported read from EP OUT.
+	u32 amount = MIN(*amount_left_to_req, max_xfer);
+
+	if (*usb_lba_offset >= ums->lun.num_sectors)
+	{
+		ums->set_text(ums->label, "#FFDD00 Error:# Write - Past last sector!");
+		ums->lun.sense_data      = SS_LOGICAL_BLOCK_ADDRESS_OUT_OF_RANGE;
+		ums->lun.sense_data_info = *usb_lba_offset;
+		ums->lun.info_valid      = 1;
+		return false;
+	}
+
+	// Get the next buffer.
+	*usb_lba_offset      += amount >> UMS_DISK_LBA_SHIFT;
+	ums->usb_amount_left -= amount;
+	*amount_left_to_req  -= amount;
+
+	bulk_ctxt->bulk_out_length = amount;
+	bulk_ctxt->bulk_out_buf    = buf;
+
+	if (ums->xusb)
+		_transfer_start(ums, bulk_ctxt, bulk_ctxt->bulk_out, USB_XFER_START);
+	else
+		_transfer_out_big_read(ums, bulk_ctxt);
+
+	return true;
+}
 
 static int _scsi_write(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
@@ -582,38 +948,35 @@ static int _scsi_write(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 		return UMS_RES_INVALID_ARG;
 	}
 
+	_rcache_invalidate(ums, lba_offset, ums->data_size_from_cmnd >> UMS_DISK_LBA_SHIFT);
+
+	if (_scsi_write_cached(ums, bulk_ctxt, lba_offset))
+		return UMS_RES_IO_ERROR; // No default reply.
+	_wcache_flush(ums);
+
 	// Carry out the file writes.
 	usb_lba_offset       = lba_offset;
 	amount_left_to_req   = ums->data_size_from_cmnd;
 	amount_left_to_write = ums->data_size_from_cmnd;
 
+	u8  *out_buf  = bulk_ctxt->bulk_out_buf;
+	u32  max_xfer = ums->xusb ? UMS_DISK_WRITE_XFER_1M : UMS_EP_OUT_MAX_XFER;
+	u32  slot     = 0;
+	bool pending  = false;
+
 	while (amount_left_to_write > 0)
 	{
 		// Queue a request for more data from the host.
-		if (amount_left_to_req > 0)
+		if (!pending && amount_left_to_req > 0)
 		{
-
-			// Limit write to max supported read from EP OUT.
-			amount = MIN(amount_left_to_req, UMS_EP_OUT_MAX_XFER);
-
-			if (usb_lba_offset >= ums->lun.num_sectors)
-			{
-				ums->set_text(ums->label, "#FFDD00 Error:# Write - Past last sector!");
-				ums->lun.sense_data      = SS_LOGICAL_BLOCK_ADDRESS_OUT_OF_RANGE;
-				ums->lun.sense_data_info = usb_lba_offset;
-				ums->lun.info_valid      = 1;
+			if (!_scsi_write_request(ums, bulk_ctxt, &usb_lba_offset, &amount_left_to_req, out_buf + slot * max_xfer, max_xfer))
 				break;
-			}
-
-			// Get the next buffer.
-			usb_lba_offset       += amount >> UMS_DISK_LBA_SHIFT;
-			ums->usb_amount_left -= amount;
-			amount_left_to_req   -= amount;
-
-			bulk_ctxt->bulk_out_length = amount;
-
-			_transfer_out_big_read(ums, bulk_ctxt);
+			slot ^= ums->xusb ? 1 : 0;
 		}
+		pending = false;
+
+		if (ums->xusb)
+			_transfer_finish(ums, bulk_ctxt, bulk_ctxt->bulk_out, USB_XFER_SYNCED);
 
 		if (bulk_ctxt->bulk_out_buf_state == BUF_STATE_FULL)
 		{
@@ -631,7 +994,18 @@ static int _scsi_write(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 				break;
 			}
 
+			u8  *write_buf  = bulk_ctxt->bulk_out_buf;
+			u32  req_length = bulk_ctxt->bulk_out_length;
+			bool short_xfer = bulk_ctxt->bulk_out_length_actual < req_length;
 			amount = bulk_ctxt->bulk_out_length_actual;
+
+			if (ums->xusb && amount_left_to_req > 0 && !short_xfer)
+			{
+				if (!_scsi_write_request(ums, bulk_ctxt, &usb_lba_offset, &amount_left_to_req, out_buf + slot * max_xfer, max_xfer))
+					break;
+				slot ^= 1;
+				pending = true;
+			}
 
 			if ((ums->lun.num_sectors - lba_offset) < (amount >> UMS_DISK_LBA_SHIFT))
 			{
@@ -643,7 +1017,7 @@ static int _scsi_write(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 			 * Don't accept excess data.  The spec doesn't say
 			 * what to do in this case.  We'll ignore the error.
 			 */
-			amount = MIN(amount, bulk_ctxt->bulk_out_length);
+			amount = MIN(amount, req_length);
 
 			// Don't write a partial block.
 			amount -= (amount & 511);
@@ -652,7 +1026,7 @@ static int _scsi_write(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 			// Perform the write.
 			if (sdmmc_storage_write(ums->lun.storage, ums->lun.offset + lba_offset,
-				amount >> UMS_DISK_LBA_SHIFT, (u8 *)bulk_ctxt->bulk_out_buf))
+				amount >> UMS_DISK_LBA_SHIFT, write_buf))
 				amount = 0;
 
 DPRINTF("file write %X @ %X\n", amount, lba_offset);
@@ -668,12 +1042,15 @@ DPRINTF("file write %X @ %X\n", amount, lba_offset);
 				ums->lun.sense_data      = SS_WRITE_ERROR;
 				ums->lun.sense_data_info = lba_offset;
 				ums->lun.info_valid      = 1;
+
+				if (pending)
+					_transfer_finish(ums, bulk_ctxt, bulk_ctxt->bulk_out, USB_XFER_SYNCED);
 				break;
 			}
 
  empty_write:
 			// Did the host decide to stop early?
-			if (bulk_ctxt->bulk_out_length_actual < bulk_ctxt->bulk_out_length)
+			if (short_xfer)
 			{
 				ums->set_text(ums->label, "#FFDD00 Error:# Empty Write!");
 				ums->short_packet_received = 1;
@@ -681,6 +1058,9 @@ DPRINTF("file write %X @ %X\n", amount, lba_offset);
 			}
 		}
 	}
+
+	bulk_ctxt->bulk_out_buf       = out_buf;
+	bulk_ctxt->bulk_out_buf_state = BUF_STATE_EMPTY;
 
 	return UMS_RES_IO_ERROR; // No default reply.
 }
@@ -1218,6 +1598,35 @@ static int _parse_scsi_cmd(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 	switch (ums->cmnd[0])
 	{
+	case SC_WRITE_6:
+	case SC_WRITE_10:
+	case SC_WRITE_12:
+		break;
+	case SC_READ_6:
+		if (_wcache_overlaps(get_array_be_to_le24(&ums->cmnd[1]), ums->cmnd[4] ? ums->cmnd[4] : 256))
+			_wcache_flush(ums);
+		else
+			_wcache_hold(ums);
+		break;
+	case SC_READ_10:
+		if (_wcache_overlaps(get_array_be_to_le32(&ums->cmnd[2]), get_array_be_to_le16(&ums->cmnd[7])))
+			_wcache_flush(ums);
+		else
+			_wcache_hold(ums);
+		break;
+	case SC_READ_12:
+		if (_wcache_overlaps(get_array_be_to_le32(&ums->cmnd[2]), get_array_be_to_le32(&ums->cmnd[6])))
+			_wcache_flush(ums);
+		else
+			_wcache_hold(ums);
+		break;
+	default:
+		_wcache_flush(ums);
+		break;
+	}
+
+	switch (ums->cmnd[0])
+	{
 	case SC_INQUIRY:
 		ums->data_size_from_cmnd = ums->cmnd[4];
 		u32 mask = (1<<4);
@@ -1331,7 +1740,11 @@ static int _parse_scsi_cmd(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 		ums->data_size_from_cmnd = 0;
 		reply = _check_scsi_cmd(ums, 10, DATA_DIR_NONE, (0xf<<2) | (3<<7), 1);
 		if (reply == 0)
-			reply = 0; // Don't bother
+		{
+			if (ums->lun.type == MMC_SD)
+				sd_storage_cache_flush(ums->lun.storage, (u8 *)SDXC_BUF_ALIGNED);
+			reply = 0;
+		}
 		break;
 
 	case SC_TEST_UNIT_READY:
@@ -1386,6 +1799,8 @@ static int _parse_scsi_cmd(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 		}
 		break;
 	}
+
+	_wcache_resume(ums);
 
 	if (reply == UMS_RES_INVALID_ARG)
 		reply = 0;    // Error reply length.
@@ -1554,10 +1969,17 @@ static int _received_cbw(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 			DPRINTF("USB: EP timeout (%d)\n", bulk_ctxt->bulk_out_status);
 			// In case we disconnected, exit UMS.
 			// Raise timeout if removable and didn't got a unit ready command inside 4s.
-			if (bulk_ctxt->bulk_out_status == USB2_ERROR_XFER_EP_DISABLED ||
+			bool disconnected = usb_ops.usb_device_get_port_connected && !usb_ops.usb_device_get_port_connected();
+
+			if (bulk_ctxt->bulk_out_status == USB2_ERROR_XFER_EP_DISABLED || disconnected ||
 				(bulk_ctxt->bulk_out_status == USB_ERROR_TIMEOUT && ums->lun.removable && !ums->lun.prevent_medium_removal))
 			{
-				if (bulk_ctxt->bulk_out_status == USB_ERROR_TIMEOUT)
+				if (disconnected)
+				{
+					ums->set_text(ums->label, "#C7EA46 Status:# Disconnected");
+					ums->timeouts += 21;
+				}
+				else if (bulk_ctxt->bulk_out_status == USB_ERROR_TIMEOUT)
 				{
 					if (usb_ops.usb_device_get_port_in_sleep())
 					{
@@ -1675,9 +2097,19 @@ static int _get_next_command(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 	// Queue a request to read a Bulk-only CBW.
 	if (!ums->cbw_req_queued)
-		_transfer_start(ums,  bulk_ctxt, bulk_ctxt->bulk_out, USB_XFER_SYNCED_CMD);
-	else
+		_transfer_start(ums,  bulk_ctxt, bulk_ctxt->bulk_out, ums->xusb ? USB_XFER_START : USB_XFER_SYNCED_CMD);
+
+	if (ums->xusb)
+	{
+		bulk_ctxt->bulk_out_status = USB_ERROR_TIMEOUT;
+		while (wcache.writing && bulk_ctxt->bulk_out_status == USB_ERROR_TIMEOUT)
+		{
+			_wcache_poll(ums);
+			bulk_ctxt->bulk_out_status = usb_ops.usb_device_ep1_out_reading_finish(&bulk_ctxt->bulk_out_length_actual, 100);
+		}
+
 		_transfer_finish(ums, bulk_ctxt, bulk_ctxt->bulk_out, USB_XFER_SYNCED_CMD);
+	}
 
 	/*
 	 * On XUSB do not allow multiple requests for CBW to be done.
@@ -1841,6 +2273,8 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 
 	ums.bulk_ctxt.bulk_out     = USB_EP_BULK_OUT;
 	ums.bulk_ctxt.bulk_out_buf = (u8 *)USB_EP_BULK_OUT_BUF_ADDR;
+	_wcache_init();
+	_rcache_init();
 
 	// Set LUN parameters.
 	ums.lun.ro          = usbs->ro;
@@ -1870,6 +2304,8 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 		}
 		sd_unmount();
 
+		sd_storage_cache_enable(&sd_storage, true, (u8 *)SDXC_BUF_ALIGNED);
+
 		ums.lun.sdmmc   = &sd_sdmmc;
 		ums.lun.storage = &sd_storage;
 	}
@@ -1898,7 +2334,10 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 	if (usb_ops.usb_device_class_send_max_lun(0)) // One device for now.
 		goto usb_enum_error;
 
-	ums.set_text(ums.label, "#C7EA46 Status:# Started UMS");
+	if (usb_ops.usb_device_get_super_speed && usb_ops.usb_device_get_super_speed())
+		ums.set_text(ums.label, sd_storage.ser.cache_enabled ? "#C7EA46 Status:# Started UMS (USB 3, SD cache)" : "#C7EA46 Status:# Started UMS (USB 3)");
+	else
+		ums.set_text(ums.label, (usb_ops.usb_device_get_ss_phy_enabled && !usb_ops.usb_device_get_ss_phy_enabled()) ? "#C7EA46 Status:# Started UMS (USB 2, SS PHY init failed)" : "#C7EA46 Status:# Started UMS (USB 2)");
 
 	// If partition sectors are not set get them from hardware.
 	if (!ums.lun.num_sectors)
@@ -1961,7 +2400,11 @@ usb_enum_error:
 	res = 1;
 
 exit:
-	if (ums.lun.type == MMC_EMMC)
+	_rcache_wait(&ums);
+	_wcache_flush(&ums);
+	if (ums.lun.type == MMC_SD)
+		sd_storage_cache_enable(&sd_storage, false, (u8 *)SDXC_BUF_ALIGNED);
+	else if (ums.lun.type == MMC_EMMC)
 		emmc_end();
 
 init_fail:
