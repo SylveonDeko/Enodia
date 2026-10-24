@@ -58,6 +58,8 @@
 #define PINMUX_AUX_USB_VBUS_EN0    0x1A8
 #define PINMUX_AUX_USB_VBUS_EN1    0x1AC
 #define PINMUX_AUX_WIFI_EN         0x1B4
+#define PINMUX_AUX_AP_WAKE_BT      0x1C0
+#define PINMUX_AUX_BT_RST          0x1C4
 #define PINMUX_AUX_WIFI_RST        0x1B8
 #define PINMUX_AUX_AP_WAKE_NFC     0x1CC
 #define PINMUX_AUX_NFC_EN          0x1D0

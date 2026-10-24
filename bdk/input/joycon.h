@@ -2,6 +2,7 @@
  * Ambient light sensor driver for Nintendo Switch's Rohm BH1730
  *
  * Copyright (c) 2018-2025 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -35,6 +36,11 @@ typedef struct _jc_bt_conn_t
 	u8 host_mac[6];
 	u8 ltk[16];
 } jc_bt_conn_t;
+
+#define JC_ID_L     0x01 // Joycon (L). Mask for Hori (L).
+#define JC_ID_R     0x02 // Joycon (R). Mask for Hori (R).
+#define JC_ID_HORI  0x20 // Mask for Hori. Actual ids: 0x21, 0x22.
+#define JC_ID_PRO   (JC_ID_L | JC_ID_R) // Pro Controller, both halves in one report.
 
 typedef struct _jc_gamepad_rpt_t
 {
@@ -105,6 +111,9 @@ typedef struct _jc_calib_t
 void jc_init_hw();
 void jc_deinit();
 jc_gamepad_rpt_t *joycon_poll();
+void jc_bt_input(u8 type, const u8 *rpt, u32 len);
+bool jc_is_attached(u8 type);
+u8   jc_rail_connected();
 jc_gamepad_rpt_t *jc_get_bt_pairing_info(bool *is_l_hos, bool *is_r_hos);
 
 #endif

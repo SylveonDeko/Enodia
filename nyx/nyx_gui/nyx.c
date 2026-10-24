@@ -267,6 +267,8 @@ skip_main_cfg_parse:
 					n_cfg.jc_disable     = atoi(kv->val) == 1;
 				else if (!strcmp("jcforceright", kv->key))
 					n_cfg.jc_force_right = atoi(kv->val) == 1;
+				else if (!strcmp("bluetooth",    kv->key))
+					n_cfg.bt_enable      = atoi(kv->val) == 1;
 				else if (!strcmp("bpmpclock",    kv->key))
 					n_cfg.bpmp_clock     = atoi(kv->val);
 			}

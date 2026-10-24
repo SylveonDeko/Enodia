@@ -22,6 +22,7 @@
 #include "gui.h"
 #include "gui_tools.h"
 #include "gui_info.h"
+#include "gui_bt.h"
 #include "../config.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
@@ -345,6 +346,21 @@ static lv_res_t _launch_list_action(lv_obj_t *btn)
 	nyx_changes_made = true;
 
 	if (!n_cfg.launch_list)
+		lv_btn_set_state(btn, LV_BTN_STATE_REL);
+	else
+		lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
+
+	nyx_generic_onoff_toggle(btn);
+
+	return LV_RES_OK;
+}
+
+static lv_res_t _bluetooth_action(lv_obj_t *btn)
+{
+	nyx_changes_made = true;
+	nyx_bt_set_enabled(!n_cfg.bt_enable);
+
+	if (!n_cfg.bt_enable)
 		lv_btn_set_state(btn, LV_BTN_STATE_REL);
 	else
 		lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
@@ -1653,6 +1669,25 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 		"Control hekate from a PC over USB.\n\n\n");
 	lv_obj_set_style(label_txt2, &hint_small_style);
 	lv_obj_align(label_txt2, btn_usb, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
+
+	line_sep = lv_line_create(sw_h2, line_sep);
+	lv_obj_align(line_sep, label_txt2, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 4);
+
+	// Create Bluetooth button.
+	lv_obj_t *btn_bt = lv_btn_create(sw_h2, NULL);
+	nyx_create_onoff_button(th, sw_h2, btn_bt, SYMBOL_KEYBOARD" Bluetooth", _bluetooth_action, true);
+	lv_obj_align(btn_bt, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 10);
+	if (n_cfg.bt_enable)
+		lv_btn_set_state(btn_bt, LV_BTN_STATE_TGL_REL);
+	nyx_generic_onoff_toggle(btn_bt);
+
+	label_txt2 = lv_label_create(sw_h2, NULL);
+	lv_label_set_recolor(label_txt2, true);
+	lv_label_set_static_text(label_txt2,
+		"Use Joy-Cons wirelessly.\n"
+		"#C7EA46 Attach each Joy-Con once to pair.#\n\n");
+	lv_obj_set_style(label_txt2, &hint_small_style);
+	lv_obj_align(label_txt2, btn_bt, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
 
 	// Create the second column.
 	label_sep = lv_label_create(sw_h3, NULL);

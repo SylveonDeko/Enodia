@@ -27,7 +27,7 @@ TRACK_LDFLAGS = $(BUILDDIR)/.ldflags
 
 # Main and graphics.
 OBJS =  start exception_handlers nyx heap gfx \
-		gui gui_info gui_tools gui_options gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
+		gui gui_info gui_tools gui_options gui_bt gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
 		fe_emummc_tools fe_emmc_tools
 
 # Hardware.
@@ -38,14 +38,14 @@ OBJS += actmon bpmp ccplex clock di vic i2c irq timer \
 		sdmmc sdmmc_driver emmc sd nx_emmc_bis \
 		bm92t36 bq24193 max17050 max7762x max77620-rtc regulator_5v \
 		touch joycon tmp451 fan \
-		usbd xusbd usb_descriptors usb_gadget_ums usb_gadget_hid usb_hekate usb_gadget_ctrl \
+		usbd xusbd usb_descriptors usb_gadget_ums usb_gadget_hid usb_hekate usb_gadget_ctrl bt \
 		hw_init
 
 # Utilities.
 OBJS += btn dirlist ianos ini util config sprintf
 
 # Horizon.
-OBJS += hos pkg1 pkg2
+OBJS += hos hos_save hos_save_fs pkg1 pkg2
 
 # Libraries.
 OBJS += diskio ff ffunicode ffsystem \

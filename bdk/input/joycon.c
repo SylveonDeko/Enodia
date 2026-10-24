@@ -76,6 +76,7 @@
 #define  HCI_STATE_HOME          0x04
 #define JC_HID_SUBCMD_SPI_READ   0x10
 #define  SPI_READ_OFFSET         0x20
+#define JC_HID_SUBCMD_SET_LEDS   0x30
 #define JC_HID_SUBCMD_RUMBLE_CTL 0x48
 #define JC_HID_SUBCMD_CHARGE_SET 0x51
 #define JC_HID_SUBCMD_SND_RUMBLE 0xFF // Custom.
@@ -97,10 +98,6 @@
 
 #define JC_BTN_MASK_L 0xFF2900 // 0xFFE900: with charge status.
 #define JC_BTN_MASK_R 0x0056FF
-
-#define JC_ID_L     0x01 // Joycon (L). Mask for Hori (L).
-#define JC_ID_R     0x02 // Joycon (R). Mask for Hori (R).
-#define JC_ID_HORI  0x20 // Mask for Hori. Actual ids: 0x21, 0x22.
 
 #define JC_CRC8_POLY 0x8D
 
@@ -428,6 +425,7 @@ typedef struct _jc_dev_t
 	bool connected;
 	bool sio_mode;
 	bool rumble_sent;
+	bool leds_sent;
 	bool charger_req;
 	u32  last_received_time; // Reset with JC_WIRED_CMD_HID_CONN/JC_WIRED_HID. If exceeded HID mode disconnects.
 	u32  last_status_req_time;
@@ -556,6 +554,7 @@ static void _jc_conn_check()
 
 		jc_l.connected   = false;
 		jc_l.rumble_sent = false;
+		jc_l.leds_sent   = false;
 		jc_l.charger_req = false;
 		jc_l.last_received_time = 0;
 
@@ -573,6 +572,7 @@ static void _jc_conn_check()
 
 		jc_r.connected   = false;
 		jc_r.rumble_sent = false;
+		jc_r.leds_sent   = false;
 		jc_r.charger_req = false;
 		jc_r.last_received_time = 0;
 
@@ -1052,6 +1052,19 @@ static bool _jc_send_enable_rumble(jc_dev_t *jc)
 	return 0;
 }
 
+static bool _jc_send_leds(jc_dev_t *jc)
+{
+	if (jc->leds_sent)
+		return 0;
+
+	// Clear any player number left over from a wireless session, HOS keeps them off on the rails.
+	u8 leds = 0;
+	_jc_send_hid_cmd(jc, JC_HID_SUBCMD_SET_LEDS, &leds, 1);
+	jc->leds_sent = true;
+
+	return 1;
+}
+
 static void _jc_req_status(jc_dev_t *jc)
 {
 	if (!jc->connected)
@@ -1066,6 +1079,9 @@ static void _jc_req_status(jc_dev_t *jc)
 	if (is_nxpad)
 	{
 		if (_jc_send_enable_rumble(jc))
+			return;
+
+		if (_jc_send_leds(jc))
 			return;
 
 		if (_jc_handle_charging(jc))
@@ -1517,6 +1533,111 @@ void jc_deinit()
 	clock_disable_uart(UART_C);
 }
 
+typedef struct _jc_bt_state_t
+{
+	bool connected;
+	u32  buttons;
+	u16  stick_x;
+	u16  stick_y;
+	u8   batt_info;
+} jc_bt_state_t;
+
+static jc_bt_state_t jc_bt_l;
+static jc_bt_state_t jc_bt_r;
+
+u8 jc_rail_connected()
+{
+	u8 sides = 0;
+
+	if (jc_gamepad.sio_mode)
+		return 0;
+
+	if (jc_l.connected && !(jc_l.type & JC_ID_HORI))
+		sides |= JC_ID_L;
+	if (jc_r.connected && !(jc_r.type & JC_ID_HORI))
+		sides |= JC_ID_R;
+
+	return sides;
+}
+
+bool jc_is_attached(u8 type)
+{
+	// A Pro Controller never sits on a rail.
+	if (type == JC_ID_PRO)
+		return false;
+	if (type & JC_ID_L)
+		return jc_l.detected;
+	if (type & JC_ID_R)
+		return jc_r.detected;
+
+	return false;
+}
+
+void jc_bt_input(u8 type, const u8 *rpt, u32 len)
+{
+	// A Pro Controller reports both halves at once.
+	bool left = type & JC_ID_L;
+	bool right = type & JC_ID_R;
+	if (!left && !right)
+		return;
+
+	// No report means the link went down.
+	if (!rpt)
+	{
+		if (left)
+			memset(&jc_bt_l, 0, sizeof(jc_bt_l));
+		if (right)
+			memset(&jc_bt_r, 0, sizeof(jc_bt_r));
+		return;
+	}
+
+	// Standard and subcommand reply reports carry the same input header as wired ones.
+	const jc_hid_in_rpt_t *hid_pkt = (const jc_hid_in_rpt_t *)rpt;
+	if (len < 12 || (hid_pkt->cmd != JC_HID_INPUT_RPT && hid_pkt->cmd != JC_HID_SUBMCD_RPT))
+		return;
+
+	u32 btn_tmp = hid_pkt->btn_right | hid_pkt->btn_left << 12;
+
+	if (left)
+	{
+		jc_bt_l.connected = true;
+		jc_bt_l.batt_info = hid_pkt->batt_info;
+		jc_bt_l.buttons = btn_tmp & JC_BTN_MASK_L;
+		jc_bt_l.stick_x = hid_pkt->stick_left_x;
+		jc_bt_l.stick_y = hid_pkt->stick_left_y;
+	}
+	if (right)
+	{
+		jc_bt_r.connected = true;
+		jc_bt_r.batt_info = hid_pkt->batt_info;
+		jc_bt_r.buttons = btn_tmp & JC_BTN_MASK_R;
+		jc_bt_r.stick_x = hid_pkt->stick_right_x;
+		jc_bt_r.stick_y = hid_pkt->stick_right_y;
+	}
+}
+
+static void _jc_bt_merge()
+{
+	// A Joy-Con on the rail takes priority over its wireless link.
+	if (!jc_l.connected && jc_bt_l.connected)
+	{
+		jc_gamepad.conn_l = true;
+		jc_gamepad.buttons = (jc_gamepad.buttons & ~JC_BTN_MASK_L) | jc_bt_l.buttons;
+		jc_gamepad.lstick_x = jc_bt_l.stick_x;
+		jc_gamepad.lstick_y = jc_bt_l.stick_y;
+		jc_gamepad.batt_info_l = jc_bt_l.batt_info;
+	}
+
+	if (!jc_r.connected && jc_bt_r.connected)
+	{
+		jc_gamepad.conn_r = true;
+		jc_gamepad.buttons = (jc_gamepad.buttons & ~JC_BTN_MASK_R) | jc_bt_r.buttons;
+		jc_gamepad.rstick_x = jc_bt_r.stick_x;
+		jc_gamepad.rstick_y = jc_bt_r.stick_y;
+		jc_gamepad.batt_info_r = jc_bt_r.batt_info;
+	}
+}
+
 jc_gamepad_rpt_t *joycon_poll()
 {
 	if (!jc_init_done)
@@ -1532,6 +1653,8 @@ jc_gamepad_rpt_t *joycon_poll()
 
 	_jc_rcv_pkt(&jc_r);
 	_jc_rcv_pkt(&jc_l);
+
+	_jc_bt_merge();
 
 	return &jc_gamepad;
 }
