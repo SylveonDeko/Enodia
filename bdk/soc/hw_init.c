@@ -22,6 +22,7 @@
 #include <display/vic.h>
 #include <input/joycon.h>
 #include <bt/bt.h>
+#include <display/dp.h>
 #include <input/touch.h>
 #include <sec/se.h>
 #include <sec/se_t210.h>
@@ -491,6 +492,8 @@ void hw_deinit(bool keep_display)
 	fan_set_duty(0);
 	touch_power_off();
 	bt_stop();
+	if (dp_is_enabled())
+		dp_end();
 	jc_deinit();
 	regulator_5v_disable(REGULATOR_5V_ALL);
 #endif

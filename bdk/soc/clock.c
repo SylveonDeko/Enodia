@@ -130,6 +130,12 @@ static clk_rst_t _clock_sor0 = {
 static clk_rst_t _clock_sor1 = {
 	RST_DEV_X_SET, CLK_ENB_X_SET, CLK_RST_CONTROLLER_CLK_SOURCE_SOR1,        CLK_X_SOR1,        0, CLK_SRC_DIV(2)   // 204 MHz.
 };
+static clk_rst_t _clock_dpaux1 = {
+	RST_DEV_Y_SET, CLK_ENB_Y_SET, CLK_NO_SOURCE,                             CLK_Y_DPAUX1,      0, 0                // 24 MHz (sor_safe).
+};
+static clk_rst_t _clock_disp2 = {
+	RST_DEV_L_SET, CLK_ENB_L_SET, CLK_RST_CONTROLLER_CLK_SOURCE_DISP2,       CLK_L_DISP2,       5, 0                // PLLD2_OUT0.
+};
 static clk_rst_t _clock_soc_therm = {
 	RST_DEV_U_SET, CLK_ENB_U_SET, CLK_RST_CONTROLLER_CLK_SOURCE_SOC_THERM,   CLK_U_SOC_THERM,   2, CLK_SRC_DIV(8)   // 51 MHz.
 };
@@ -364,6 +370,26 @@ void clock_disable_sor1()
 	clock_disable(&_clock_sor1);
 }
 
+void clock_enable_dpaux1()
+{
+	clock_enable(&_clock_dpaux1);
+}
+
+void clock_disable_dpaux1()
+{
+	clock_disable(&_clock_dpaux1);
+}
+
+void clock_enable_disp2()
+{
+	clock_enable(&_clock_disp2);
+}
+
+void clock_disable_disp2()
+{
+	clock_disable(&_clock_disp2);
+}
+
 void clock_enable_soc_therm()
 {
 	clock_enable(&_clock_soc_therm);
@@ -512,6 +538,67 @@ void clock_enable_plld(u32 divp, u32 divn, bool lowpower, bool tegra_t210)
 
 	// Wait for PLL to stabilize.
 	_clock_pll_wait_lock(CLK_RST_CONTROLLER_PLLD_BASE, 1000);
+}
+
+// PLLD2 and PLLDP share a layout: IDDQ in BASE, SDM fraction in CTRL2, SDM enable in CFG.
+static int _clock_pll_dss_enable(u32 base, u32 misc0, u32 cfg, u32 ctrl1, u32 ctrl2, u32 misc4,
+	u32 cfg_val, u32 ctrl1_val, u32 ctrl2_val, u32 divn, u32 divp_hw, bool tegra_t210)
+{
+	// Disable and power down before reprogramming.
+	CLOCK(base) &= ~PLL_BASE_ENABLE;
+	CLOCK(base) |= PLLDSS_BASE_IDDQ;
+
+	CLOCK(misc0) = PLLDSS_MISC0_LCKDET | (tegra_t210 ? 0x20 : 0);
+	CLOCK(cfg)   = cfg_val;
+	CLOCK(ctrl1) = ctrl1_val;
+	CLOCK(ctrl2) = ctrl2_val;
+	if (!tegra_t210)
+		CLOCK(misc4) = 0;
+
+	// DIVM is 1 for the 38.4 MHz oscillator. N = DIVN + 1/2 + SDM/8192.
+	CLOCK(base) = PLLDSS_BASE_IDDQ | (divp_hw << 19) | (divn << 8) | 1;
+	CLOCK(base) &= ~PLLDSS_BASE_IDDQ;
+	usleep(5);
+
+	CLOCK(base) |= PLL_BASE_ENABLE;
+	_clock_pll_wait_lock(base, 1000);
+
+	return (CLOCK(base) & PLL_BASE_LOCK) ? 0 : 1;
+}
+
+int clock_enable_plld2(u32 divn, u32 divp_hw, u32 sdm, bool tegra_t210)
+{
+	return _clock_pll_dss_enable(CLK_RST_CONTROLLER_PLLD2_BASE, CLK_RST_CONTROLLER_PLLD2_MISC0,
+		CLK_RST_CONTROLLER_PLLD2_MISC1, CLK_RST_CONTROLLER_PLLD2_MISC2, CLK_RST_CONTROLLER_PLLD2_MISC3,
+		CLK_RST_CONTROLLER_PLLD2_MISC4_B01,
+		PLLDSS_SDM_EN | 0x10000000, 0, sdm & 0xFFFF, divn, divp_hw, tegra_t210);
+}
+
+void clock_disable_plld2()
+{
+	CLOCK(CLK_RST_CONTROLLER_PLLD2_BASE) &= ~PLL_BASE_ENABLE;
+	CLOCK(CLK_RST_CONTROLLER_PLLD2_BASE) |= PLLDSS_BASE_IDDQ;
+}
+
+// 270 MHz, the DP macro clock for every link rate. Spread spectrum stays off.
+int clock_enable_plldp(bool tegra_t210)
+{
+	if (tegra_t210)
+		return _clock_pll_dss_enable(CLK_RST_CONTROLLER_PLLDP_BASE, CLK_RST_CONTROLLER_PLLDP_MISC,
+			CLK_RST_CONTROLLER_PLLDP_SS_CFG, CLK_RST_CONTROLLER_PLLDP_SS_CTRL1, CLK_RST_CONTROLLER_PLLDP_SS_CTRL2,
+			CLK_RST_CONTROLLER_PLLDP_MISC4_B01,
+			PLLDSS_SDM_EN, 0xF400F0DA, 0x2004F400, 28, 3, true); // 38.4 * 28.125 / 4.
+
+	return _clock_pll_dss_enable(CLK_RST_CONTROLLER_PLLDP_BASE, CLK_RST_CONTROLLER_PLLDP_MISC,
+		CLK_RST_CONTROLLER_PLLDP_SS_CFG, CLK_RST_CONTROLLER_PLLDP_SS_CTRL1, CLK_RST_CONTROLLER_PLLDP_SS_CTRL2,
+		CLK_RST_CONTROLLER_PLLDP_MISC4_B01,
+		PLLDSS_SDM_EN, 0xF600F200, 0x2005F600, 42, 5, false); // 38.4 * 42.1875 / 6.
+}
+
+void clock_disable_plldp()
+{
+	CLOCK(CLK_RST_CONTROLLER_PLLDP_BASE) &= ~PLL_BASE_ENABLE;
+	CLOCK(CLK_RST_CONTROLLER_PLLDP_BASE) |= PLLDSS_BASE_IDDQ;
 }
 
 void clock_enable_pllx()

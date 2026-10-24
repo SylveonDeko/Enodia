@@ -71,6 +71,7 @@
 #define CLK_RST_CONTROLLER_CLK_SOURCE_I2C1 0x124
 #define CLK_RST_CONTROLLER_CLK_SOURCE_I2C5 0x128
 #define CLK_RST_CONTROLLER_CLK_SOURCE_DISP1 0x138
+#define CLK_RST_CONTROLLER_CLK_SOURCE_DISP2 0x13C
 #define CLK_RST_CONTROLLER_CLK_SOURCE_VI 0x148
 #define CLK_RST_CONTROLLER_CLK_SOURCE_SDMMC1 0x150
 #define CLK_RST_CONTROLLER_CLK_SOURCE_SDMMC2 0x154
@@ -142,12 +143,22 @@
 #define CLK_RST_CONTROLLER_UTMIP_PLL_CFG2 0x488
 #define CLK_RST_CONTROLLER_PLLE_AUX 0x48C
 #define CLK_RST_CONTROLLER_AUDIO_SYNC_CLK_I2S0 0x4A0
+#define CLK_RST_CONTROLLER_PLLD2_BASE 0x4B8
+#define CLK_RST_CONTROLLER_PLLD2_MISC0 0x4BC
 #define CLK_RST_CONTROLLER_UTMIP_PLL_CFG3 0x4C0
 #define CLK_RST_CONTROLLER_PLLX_MISC_3 0x518
 #define CLK_RST_CONTROLLER_XUSBIO_PLL_CFG0 0x51C
 #define CLK_RST_CONTROLLER_UTMIPLL_HW_PWRDN_CFG0 0x52C
 #define CLK_RST_CONTROLLER_LVL2_CLK_GATE_OVRE 0x554
 #define CLK_RST_CONTROLLER_SPARE_REG0 0x55C
+#define CLK_RST_CONTROLLER_PLLD2_MISC1 0x570
+#define CLK_RST_CONTROLLER_PLLD2_MISC2 0x574
+#define CLK_RST_CONTROLLER_PLLD2_MISC3 0x578
+#define CLK_RST_CONTROLLER_PLLDP_BASE 0x590
+#define CLK_RST_CONTROLLER_PLLDP_MISC 0x594
+#define CLK_RST_CONTROLLER_PLLDP_SS_CFG 0x598
+#define CLK_RST_CONTROLLER_PLLDP_SS_CTRL1 0x59C
+#define CLK_RST_CONTROLLER_PLLDP_SS_CTRL2 0x5A0
 #define CLK_RST_CONTROLLER_PLLC4_BASE 0x5A4
 #define CLK_RST_CONTROLLER_PLLC4_MISC 0x5A8
 #define CLK_RST_CONTROLLER_PLLC_MISC_2 0x5D0
@@ -173,6 +184,8 @@
 #define CLK_RST_CONTROLLER_PEX_SATA_USB_RX_BYP 0x6D0
 #define CLK_RST_CONTROLLER_SE_SUPER_CLK_DIVIDER 0x704
 #define CLK_RST_CONTROLLER_CLK_SOURCE_UARTAPE 0x710
+#define CLK_RST_CONTROLLER_PLLD2_MISC4_B01 0x76C
+#define CLK_RST_CONTROLLER_PLLDP_MISC4_B01 0x770
 
 #define CLK_NO_SOURCE 0x0
 #define CLK_NOT_USED  0x0
@@ -200,6 +213,9 @@
 #define PLLC4_OUT3_RSTN_CLR  BIT(0)
 #define PLLC4_OUT3_CLKEN     BIT(1)
 #define PLLC4_BASE_IDDQ      BIT(18)
+#define PLLDSS_BASE_IDDQ     BIT(18)
+#define PLLDSS_MISC0_LCKDET  BIT(30)
+#define PLLDSS_SDM_EN        BIT(31)
 #define PLLC4_MISC_EN_LCKDET BIT(30)
 
 #define UTMIPLL_LOCK         BIT(31)
@@ -758,7 +774,11 @@ void clock_enable_sor0();
 void clock_disable_sor0();
 void clock_enable_sor1();
 void clock_disable_sor1();
+void clock_enable_dpaux1();
+void clock_disable_dpaux1();
+void clock_enable_disp2();
 void clock_enable_soc_therm();
+void clock_disable_disp2();
 void clock_enable_kfuse();
 void clock_disable_kfuse();
 void clock_enable_cl_dvfs();
@@ -779,6 +799,10 @@ void clock_enable_extperiph2();
 void clock_disable_extperiph2();
 
 void clock_enable_plld(u32 divp, u32 divn, bool lowpower, bool tegra_t210);
+int  clock_enable_plld2(u32 divn, u32 divp_hw, u32 sdm, bool tegra_t210);
+void clock_disable_plld2();
+int  clock_enable_plldp(bool tegra_t210);
+void clock_disable_plldp();
 void clock_enable_pllx();
 void clock_enable_pllc(u32 divn);
 void clock_disable_pllc();
