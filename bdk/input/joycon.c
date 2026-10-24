@@ -77,6 +77,7 @@
 #define JC_HID_SUBCMD_SPI_READ   0x10
 #define  SPI_READ_OFFSET         0x20
 #define JC_HID_SUBCMD_SET_LEDS   0x30
+#define JC_HID_SUBCMD_VOLTAGE    0x50
 #define JC_HID_SUBCMD_RUMBLE_CTL 0x48
 #define JC_HID_SUBCMD_CHARGE_SET 0x51
 #define JC_HID_SUBCMD_SND_RUMBLE 0xFF // Custom.
@@ -1263,6 +1264,97 @@ retry:
 	return &jc_gamepad;
 }
 
+
+static int _jc_spi_read(jc_dev_t *jc, u32 addr, u8 *out, u8 size)
+{
+	jc_hid_out_spi_read_t req;
+	req.addr = addr;
+	req.size = size;
+
+	for (u32 retries = 0; retries < 10; retries++)
+	{
+		_jc_send_hid_cmd(jc, JC_HID_SUBCMD_SPI_READ, (u8 *)&req, sizeof(req));
+
+		msleep(15);
+
+		memset(jc->buf, 0, 0x100);
+		_jc_rcv_pkt(jc);
+
+		jc_hid_in_spi_read_t *rpl = (jc_hid_in_spi_read_t *)&jc->buf[SPI_READ_OFFSET - sizeof(jc_hid_in_spi_read_t)];
+		if (rpl->addr == addr && rpl->size == size)
+		{
+			memcpy(out, rpl->data, size);
+			return 0;
+		}
+	}
+
+	return 1;
+}
+
+static void _jc_get_dev_info(jc_dev_t *jc, jc_info_t *info, u8 batt, bool left)
+{
+	u8 buf[0x20];
+
+	memset(info, 0, sizeof(jc_info_t));
+	info->connected = jc->connected;
+	if (!jc->connected)
+		return;
+
+	info->type = jc->type;
+	info->batt = batt;
+	memcpy(info->mac, jc->mac, 6);
+
+	uart_set_mode(jc->uart, UART_AO_TX_HW_RX);
+
+	if (!_jc_spi_read(jc, 0x6000, buf, 0x10))
+	{
+		memcpy(info->serial, buf, 0x10);
+		info->spi_ok = true;
+	}
+	if (!_jc_spi_read(jc, 0x6050, buf, 0x0C))
+	{
+		memcpy(info->body, buf, 3);
+		memcpy(info->buttons, buf + 3, 3);
+		memcpy(info->grip_l, buf + 6, 3);
+		memcpy(info->grip_r, buf + 9, 3);
+	}
+
+	// Factory stick calibration is all 0xFF when missing, user calibration starts with B2 A1.
+	if (!_jc_spi_read(jc, left ? 0x603D : 0x6046, buf, 9))
+		info->factory_cal = buf[0] != 0xFF || buf[1] != 0xFF;
+	if (!_jc_spi_read(jc, left ? 0x8010 : 0x801B, buf, 2))
+		info->user_cal = buf[0] == 0xB2 && buf[1] == 0xA1;
+
+	// Regulated battery voltage, in 2.5 mV units.
+	for (u32 retries = 0; retries < 10; retries++)
+	{
+		_jc_send_hid_cmd(jc, JC_HID_SUBCMD_VOLTAGE, NULL, 0);
+		msleep(15);
+		memset(jc->buf, 0, 0x100);
+		_jc_rcv_pkt(jc);
+
+		jc_hid_in_rpt_t *rpt = (jc_hid_in_rpt_t *)&jc->buf[SPI_READ_OFFSET - sizeof(jc_hid_in_spi_read_t) - offsetof(jc_hid_in_rpt_t, subcmd_data)];
+		if (rpt->subcmd == JC_HID_SUBCMD_VOLTAGE)
+		{
+			info->voltage = (rpt->subcmd_data[0] | (rpt->subcmd_data[1] << 8)) * 5 / 2;
+			break;
+		}
+	}
+
+	uart_set_mode(jc->uart, UART_AO_TX_MN_RX);
+}
+
+void jc_get_info(jc_info_t *l, jc_info_t *r)
+{
+	memset(l, 0, sizeof(jc_info_t));
+	memset(r, 0, sizeof(jc_info_t));
+
+	if (!jc_init_done || jc_gamepad.sio_mode)
+		return;
+
+	_jc_get_dev_info(&jc_l, l, jc_gamepad.batt_info_l, true);
+	_jc_get_dev_info(&jc_r, r, jc_gamepad.batt_info_r, false);
+}
 static void _jc_conn_init(jc_dev_t *jc)
 {
 	if (!jc->detected)

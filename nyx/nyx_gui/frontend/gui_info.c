@@ -20,7 +20,9 @@
 #include <bdk.h>
 
 #include "gui.h"
+#include "gui_bt.h"
 #include "../config.h"
+#include <bt/bt.h>
 #include "../hos/hos.h"
 #include "../hos/pkg1.h"
 #include <libs/fatfs/ff.h>
@@ -2860,6 +2862,179 @@ failed:
 	return LV_RES_OK;
 }
 
+static void _controller_jc_info(char *desc, char *val, const char *name, jc_info_t *info, jc_bt_conn_t *pair, bool hos_paired)
+{
+	static const char *batt_levels[] = { "Empty", "Critical", "Low", "Medium", "Full" };
+
+	s_printf(desc, "#00DDFF %s:#\nStatus:\n", name);
+	if (!info->connected)
+	{
+		strcpy(val, "\nNot attached\n");
+		return;
+	}
+
+	const char *type = info->type & JC_ID_HORI ? "Hori" : (info->type & JC_ID_L ? "Joy-Con (L)" : "Joy-Con (R)");
+	u32 level = MIN((u32)info->batt >> 1, 4u);
+
+	// A first byte of 0x80 or above means no serial, 0x00 and 0x20 are padding.
+	char serial[17] = {0};
+	u32 len = 0;
+	if (info->serial[0] < 0x80)
+		for (u32 i = 0; i < 16; i++)
+			if (info->serial[i] > 0x20 && info->serial[i] < 0x7F)
+				serial[len++] = info->serial[i];
+
+	strcat(desc, "Type:\nMAC:\nSerial:\nBattery:\n");
+	s_printf(val, "\nAttached\n%s\n%02X:%02X:%02X:%02X:%02X:%02X\n%s\n%s%s\n",
+		type, info->mac[0], info->mac[1], info->mac[2], info->mac[3], info->mac[4], info->mac[5],
+		!info->spi_ok ? "Unavailable" : (len ? serial : "None"),
+		batt_levels[level], info->batt & 1 ? ", charging" : "");
+
+	if (info->voltage)
+	{
+		strcat(desc, "Voltage:\n");
+		s_printf(val + strlen(val), "%d.%02d V\n", info->voltage / 1000, (info->voltage % 1000) / 10);
+	}
+
+	strcat(desc, "Body:\nButtons:\n");
+	s_printf(val + strlen(val), "#%02X%02X%02X %02X%02X%02X#\n#%02X%02X%02X %02X%02X%02X#\n",
+		info->body[0], info->body[1], info->body[2], info->body[0], info->body[1], info->body[2],
+		info->buttons[0], info->buttons[1], info->buttons[2], info->buttons[0], info->buttons[1], info->buttons[2]);
+
+	// Only Pro Controllers store grip colors, others leave them blank.
+	bool grips = memcmp(info->grip_l, "\xFF\xFF\xFF", 3) || memcmp(info->grip_r, "\xFF\xFF\xFF", 3);
+	if (grips)
+	{
+		strcat(desc, "Grips:\n");
+		s_printf(val + strlen(val), "#%02X%02X%02X %02X%02X%02X# / #%02X%02X%02X %02X%02X%02X#\n",
+			info->grip_l[0], info->grip_l[1], info->grip_l[2], info->grip_l[0], info->grip_l[1], info->grip_l[2],
+			info->grip_r[0], info->grip_r[1], info->grip_r[2], info->grip_r[0], info->grip_r[1], info->grip_r[2]);
+	}
+
+	strcat(desc, "Stick calibration:\nPaired host:\nLink key:\n");
+	strcat(val, info->factory_cal ? (info->user_cal ? "Factory, user\n" : "Factory\n") : (info->user_cal ? "User\n" : "None\n"));
+	if (pair && pair->type)
+		s_printf(val + strlen(val), "%02X:%02X:%02X:%02X:%02X:%02X\nPresent%s\n",
+			pair->host_mac[0], pair->host_mac[1], pair->host_mac[2], pair->host_mac[3], pair->host_mac[4], pair->host_mac[5],
+			hos_paired ? " (HOS)" : "");
+	else
+		strcat(val, "Not paired\nNone\n");
+}
+
+// Label pair inside a column, values lined up at a fixed offset. Returns the label to align the next pair under.
+static lv_obj_t *_controller_section(lv_obj_t *col, lv_obj_t *above, const char *desc, const char *val)
+{
+	lv_obj_t *lb_desc = lv_label_create(col, NULL);
+	lv_label_set_recolor(lb_desc, true);
+	lv_label_set_text(lb_desc, desc);
+	if (above)
+		lv_obj_align(lb_desc, above, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 4);
+
+	lv_obj_t *lb_val = lv_label_create(col, lb_desc);
+	lv_label_set_text(lb_val, val);
+	lv_obj_align(lb_val, lb_desc, LV_ALIGN_OUT_RIGHT_TOP, 0, 0);
+	lv_obj_set_x(lb_val, lv_obj_get_x(lb_desc) + LV_HOR_RES / 5);
+
+	return lv_obj_get_height(lb_val) > lv_obj_get_height(lb_desc) ? lb_val : lb_desc;
+}
+
+static lv_res_t _create_window_controllers_status(lv_obj_t *btn)
+{
+	lv_obj_t *win = nyx_create_standard_window(SYMBOL_KEYBOARD" Controllers & Bluetooth", NULL);
+
+	char *desc_l = zalloc(SZ_1K), *val_l = zalloc(SZ_1K);
+	char *desc_r = zalloc(SZ_1K), *val_r = zalloc(SZ_1K);
+	char *desc_bt = zalloc(SZ_1K), *val_bt = zalloc(SZ_1K);
+
+	// Fetch live info and the pairing records over the rails.
+	jc_info_t jc_l, jc_r;
+	jc_get_info(&jc_l, &jc_r);
+	bool l_hos = false, r_hos = false;
+	jc_gamepad_rpt_t *pad = jc_get_bt_pairing_info(&l_hos, &r_hos);
+
+	_controller_jc_info(desc_l, val_l, "Joy-Con (L)", &jc_l, pad ? &pad->bt_conn_l : NULL, l_hos);
+	_controller_jc_info(desc_r, val_r, "Joy-Con (R)", &jc_r, pad ? &pad->bt_conn_r : NULL, r_hos);
+
+	u32 conn_count = 0;
+	bt_hci_info_t *bt = bt_get_info();
+	bt_hci_conn_t *conns = bt_get_conns(&conn_count);
+
+	strcpy(desc_bt, "#00DDFF Bluetooth:#\nState:\nSaved pairings:\n");
+	if (!bt || !bt->running)
+	{
+		static const char *bt_errors[] = {
+			"Attach Joy-Con to pair",
+			"#FF8000 SD not mounted#",
+			"#FF8000 Module missing#",
+			"#FF8000 Module incompatible#",
+			"#FF8000 Pairings invalid#"
+		};
+		int err = bt_get_error();
+		const char *state = !n_cfg.bt_enable ? "Off" : bt_errors[err < (int)ARRAY_SIZE(bt_errors) ? err : 0];
+		s_printf(val_bt, "\n%s\n%d\n", state, nyx_bt_paired_count());
+	}
+	else
+	{
+		strcat(desc_bt, "Chip:\nVersion:\nFirmware:\nPatch:\nAddress:\n");
+		static const char *bt_versions[] = { "1.0b", "1.1", "1.2", "2.0", "2.1", "3.0", "4.0", "4.1", "4.2", "5.0", "5.1", "5.2", "5.3", "5.4" };
+		const char *bt_ver = bt->hci_ver < ARRAY_SIZE(bt_versions) ? bt_versions[bt->hci_ver] : "?";
+
+		s_printf(val_bt,
+			"\n%s\n%d\n%s\nBluetooth %s\nRev %04X, sub %04X\n%s\n%02X:%02X:%02X:%02X:%02X:%02X\n",
+			bt->ready ? "On" : "Starting", nyx_bt_paired_count(),
+			bt->manufacturer == 0x000F ? "Broadcom" : "Unknown vendor", bt_ver, bt->hci_rev, bt->lmp_subver,
+			bt->patch == BT_HCI_PATCH_LOADED ? "Loaded" : (bt->patch == BT_HCI_PATCH_LOADING ? "Loading..." : (bt->patch == BT_HCI_PATCH_FAILED ? "#FF8000 Failed#" : "ROM firmware")),
+			bt->addr[5], bt->addr[4], bt->addr[3],
+			bt->addr[2], bt->addr[1], bt->addr[0]);
+
+		for (u32 i = 0; i < conn_count; i++)
+		{
+			bt_hci_conn_t *conn = &conns[i];
+			if (!conn->active)
+				continue;
+
+			// Byte 2 of a Joy-Con input report carries the power nibble.
+			u32 batt = conn->rpt_len > 2 ? conn->rpt[2] >> 4 : 0;
+			strcat(desc_bt, conn->type & JC_ID_L ? "Joy-Con (L):\n\n" : (conn->type & JC_ID_R ? "Joy-Con (R):\n\n" : "Controller:\n\n"));
+			s_printf(val_bt + strlen(val_bt), "%02X:%02X:%02X:%02X:%02X:%02X\nBattery %d/4%s%s\n",
+				conn->addr[5], conn->addr[4], conn->addr[3], conn->addr[2], conn->addr[1], conn->addr[0],
+				MIN(batt >> 1, 4u), batt & 1 ? ", charging" : "", conn->encrypted ? "" : " #FF8000 (open)#");
+		}
+	}
+
+	// Two columns that pass drags to the page.
+	static lv_style_t h_style;
+	lv_style_copy(&h_style, &lv_style_transp);
+	h_style.body.padding.inner = 0;
+	h_style.body.padding.hor = LV_DPI - (LV_DPI / 4);
+	h_style.body.padding.ver = LV_DPI / 6;
+
+	lv_obj_t *col_l = lv_cont_create(win, NULL);
+	lv_cont_set_style(col_l, &h_style);
+	lv_cont_set_fit(col_l, false, true);
+	lv_obj_set_width(col_l, (LV_HOR_RES / 9) * 4);
+	lv_obj_set_click(col_l, false);
+	lv_cont_set_layout(col_l, LV_LAYOUT_OFF);
+
+	lv_obj_t *col_r = lv_cont_create(win, NULL);
+	lv_cont_set_style(col_r, &h_style);
+	lv_cont_set_fit(col_r, false, true);
+	lv_obj_set_width(col_r, (LV_HOR_RES / 9) * 4);
+	lv_obj_set_click(col_r, false);
+	lv_cont_set_layout(col_r, LV_LAYOUT_OFF);
+	lv_obj_align(col_r, col_l, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI * 11 / 25, 0);
+
+	lv_obj_t *last_l = _controller_section(col_l, NULL, desc_l, val_l);
+	_controller_section(col_l, last_l, desc_bt, val_bt);
+	_controller_section(col_r, NULL, desc_r, val_r);
+
+	free(desc_l); free(val_l);
+	free(desc_r); free(val_r);
+	free(desc_bt); free(val_bt);
+
+	return LV_RES_OK;
+}
+
 static lv_res_t _create_window_battery_status(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_BATTERY_FULL" Battery Info", NULL);
@@ -3332,8 +3507,22 @@ void create_tab_info(lv_theme_t *th, lv_obj_t *parent)
 	lv_obj_t *label_txt6 = lv_label_create(h2, NULL);
 	lv_label_set_recolor(label_txt6, true);
 	lv_label_set_static_text(label_txt6,
-		"View battery and battery charger related info.\n"
+		"View battery, charger, Joy-Con and Bluetooth controller info.\n"
 		"Additionally you can dump battery charger's registers.\n");
 	lv_obj_set_style(label_txt6, &hint_small_style);
 	lv_obj_align(label_txt6, btn7, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
+
+	// Create Controllers button.
+	lv_obj_t *btn8 = lv_btn_create(h2, NULL);
+	if (hekate_bg)
+	{
+		lv_btn_set_style(btn8, LV_BTN_STYLE_REL, &btn_transp_rel);
+		lv_btn_set_style(btn8, LV_BTN_STYLE_PR, &btn_transp_pr);
+	}
+	label_btn = lv_label_create(btn8, NULL);
+	lv_btn_set_fit(btn8, true, true);
+	lv_label_set_static_text(label_btn, SYMBOL_KEYBOARD"  Controllers");
+	// Right align with the microSD button so it stays inside the column.
+	lv_obj_set_pos(btn8, lv_obj_get_x(btn6) + lv_obj_get_width(btn6) - lv_obj_get_width(btn8), lv_obj_get_y(btn7));
+	lv_btn_set_action(btn8, LV_BTN_ACTION_CLICK, _create_window_controllers_status);
 }

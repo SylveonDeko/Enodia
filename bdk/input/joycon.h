@@ -42,6 +42,23 @@ typedef struct _jc_bt_conn_t
 #define JC_ID_HORI  0x20 // Mask for Hori. Actual ids: 0x21, 0x22.
 #define JC_ID_PRO   (JC_ID_L | JC_ID_R) // Pro Controller, both halves in one report.
 
+typedef struct _jc_info_t
+{
+	bool connected;
+	bool spi_ok;
+	bool factory_cal;
+	bool user_cal;
+	u8   type;
+	u8   batt;
+	u16  voltage; // mV.
+	u8   mac[6];
+	u8   serial[16];
+	u8   body[3];
+	u8   buttons[3];
+	u8   grip_l[3];
+	u8   grip_r[3];
+} jc_info_t;
+
 typedef struct _jc_gamepad_rpt_t
 {
 	union
@@ -115,5 +132,6 @@ void jc_bt_input(u8 type, const u8 *rpt, u32 len);
 bool jc_is_attached(u8 type);
 u8   jc_rail_connected();
 jc_gamepad_rpt_t *jc_get_bt_pairing_info(bool *is_l_hos, bool *is_r_hos);
+void jc_get_info(jc_info_t *l, jc_info_t *r);
 
 #endif
