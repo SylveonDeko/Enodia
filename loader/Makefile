@@ -1,8 +1,4 @@
-ifeq ($(strip $(DEVKITARM)),)
-$(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
-endif
-
-include $(DEVKITARM)/base_rules
+include ./../toolchain.inc
 
 ################################################################################
 
@@ -53,7 +49,7 @@ $(BUILDDIR)/$(TARGET).elf: $(OBJS)
 	@$(CC) $(LDFLAGS) -T link.ld $^ -o $@
 
 $(BUILDDIR)/%.o: %.c
-	@$(CC) $(CFLAGS) $(BDKINC) -c $< -o $@
+	@$(CC) $(CFLAGS) $(TOOLCHAIN_CFLAGS) $(BDKINC) -c $< -o $@
 
 $(BUILDDIR)/%.o: %.S
 	@$(CC) $(CFLAGS) -c $< -o $@

@@ -1,8 +1,4 @@
-ifeq ($(strip $(DEVKITARM)),)
-$(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
-endif
-
-include $(DEVKITARM)/base_rules
+include ../../toolchain.inc
 
 TARGET := module_sample
 BUILDDIR := ../../build/$(TARGET)
@@ -33,7 +29,7 @@ LDFLAGS = $(ARCH) -fpie -pie -nostartfiles -lgcc -Wl,-z,max-page-size=256
 
 all: $(TARGET).bso
 $(BUILDDIR)/%.o: ./%.c $(TRACK_CFLAGS)
-	@$(CC) $(CFLAGS) $(BDKINC) -MMD -MP -c $< -o $@
+	@$(CC) $(CFLAGS) $(TOOLCHAIN_CFLAGS) $(BDKINC) -MMD -MP -c $< -o $@
 
 $(TARGET).bso: $(OBJS) $(TRACK_LDFLAGS)
 	@$(CC) $(LDFLAGS) -e mod_entry $(OBJS) -o $(OUTPUTDIR)/$(TARGET).bso
