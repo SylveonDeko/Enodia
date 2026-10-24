@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2025 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -51,6 +52,7 @@ void set_nyx_default_configuration()
 	n_cfg.theme_bg       = 0x2D2D2D;
 	n_cfg.theme_color    = 167;
 	n_cfg.entries_5_col  = 0;
+	n_cfg.usb_ctrl       = 0;
 	n_cfg.timeoffset     = 0;
 	n_cfg.timedst        = 1;
 	n_cfg.home_screen    = 0;
@@ -207,6 +209,10 @@ int create_nyx_config_entry(bool force_unmount)
 
 	f_puts("\nthemecolor=", &fp);
 	itoa(n_cfg.theme_color, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\nusbctrl=", &fp);
+	itoa(n_cfg.usb_ctrl, lbuf, 10);
 	f_puts(lbuf, &fp);
 
 	f_puts("\nentries5col=", &fp);

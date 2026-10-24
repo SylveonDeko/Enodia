@@ -405,6 +405,7 @@ extern u8 hid_report_descriptor_touch[];
 extern usb_desc_t usb_gadget_hid_jc_descriptors;
 extern usb_desc_t usb_gadget_hid_touch_descriptors;
 extern usb_desc_t usb_gadget_ums_descriptors;
+extern usb_desc_t usb_gadget_ctrl_descriptors;
 
 // All rings and EP context must be aligned to 0x10.
 typedef struct _xusbd_event_queues_t
@@ -1750,7 +1751,7 @@ static int _xusb_handle_get_descriptor(const usb_ctrl_setup_t *ctrl_setup)
 			break;
 		}
 
-		if (usbd_xotg->gadget == USB_GADGET_UMS)
+		if (usbd_xotg->gadget == USB_GADGET_UMS || usbd_xotg->gadget == USB_GADGET_HEKATE_CTRL)
 		{
 			if (usbd_xotg->port_speed == XUSB_HIGH_SPEED) // High speed. 512 bytes.
 			{
@@ -2067,7 +2068,7 @@ static int _xusbd_handle_ep0_control_transfer(usb_ctrl_setup_t *ctrl_setup)
 			size = sizeof(xusb_status_descriptor);
 			transmit_data = true;
 		}
-		else if (_bRequest == USB_REQUEST_GET_DESCRIPTOR && (_wValue >> 8) == USB_DESCRIPTOR_HID_REPORT && usbd_xotg->gadget >= USB_GADGET_HID_GAMEPAD)
+		else if (_bRequest == USB_REQUEST_GET_DESCRIPTOR && (_wValue >> 8) == USB_DESCRIPTOR_HID_REPORT && (usbd_xotg->gadget == USB_GADGET_HID_GAMEPAD || usbd_xotg->gadget == USB_GADGET_HID_TOUCHPAD))
 		{
 			if (usbd_xotg->gadget == USB_GADGET_HID_GAMEPAD)
 			{
@@ -2260,6 +2261,9 @@ int xusb_device_enumerate_start(usb_gadget_type gadget)
 	case USB_GADGET_HID_TOUCHPAD:
 		usbd_xotg->desc = &usb_gadget_hid_touch_descriptors;
 		break;
+	case USB_GADGET_HEKATE_CTRL:
+		usbd_xotg->desc = &usb_gadget_ctrl_descriptors;
+		break;
 	}
 
 	usbd_xotg->gadget = gadget;
@@ -2373,7 +2377,7 @@ int xusb_handle_ep0_ctrl_setup(u32 *data)
 	 * EP0 Control handling is done by normal ep operation in XUSB.
 	 * Here we handle the interface only, except if HID.
 	 */
-	if (usbd_xotg->gadget >= USB_GADGET_HID_GAMEPAD)
+	if (usbd_xotg->gadget == USB_GADGET_HID_GAMEPAD || usbd_xotg->gadget == USB_GADGET_HID_TOUCHPAD)
 		_xusb_ep_operation(1);
 
 	if (usbd_xotg->intr_idle_req)

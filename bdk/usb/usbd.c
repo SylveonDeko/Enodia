@@ -1420,6 +1420,8 @@ int usb_device_enumerate(usb_gadget_type gadget)
 	case USB_GADGET_HID_TOUCHPAD:
 		usbd_otg->desc = &usb_gadget_hid_touch_descriptors;
 		break;
+	case USB_GADGET_HEKATE_CTRL:
+		return USB_ERROR_INIT;
 	}
 
 	usbd_otg->gadget = gadget;

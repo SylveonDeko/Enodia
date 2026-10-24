@@ -2,6 +2,7 @@
  * Copyright (c) 2018 naehrwert
  *
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -29,6 +30,7 @@
 
 #include "frontend/fe_emmc_tools.h"
 #include "frontend/gui.h"
+#include "frontend/gui_tools.h"
 
 nyx_config n_cfg;
 hekate_config h_cfg;
@@ -150,6 +152,7 @@ lv_res_t launch_payload(lv_obj_t *list)
 	// Append relocator.
 	_reloc_append(PATCHED_RELOC_ENTRY, EXT_PAYLOAD_ADDR, ALIGN(size, 0x10));
 
+	nyx_usb_ctrl_stop();
 	hw_deinit(false);
 
 	// Launch our payload.
@@ -228,6 +231,8 @@ skip_main_cfg_parse:
 					n_cfg.theme_bg       = strtol(kv->val, NULL, 16);
 				else if (!strcmp("themecolor",   kv->key))
 					n_cfg.theme_color    = atoi(kv->val);
+				else if (!strcmp("usbctrl",      kv->key))
+					n_cfg.usb_ctrl       = atoi(kv->val) == 1;
 				else if (!strcmp("entries5col",  kv->key))
 					n_cfg.entries_5_col  = atoi(kv->val) == 1;
 				else if (!strcmp("timeoffset",   kv->key))

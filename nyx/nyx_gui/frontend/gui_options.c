@@ -20,6 +20,7 @@
 #include <bdk.h>
 
 #include "gui.h"
+#include "gui_tools.h"
 #include "gui_info.h"
 #include "../config.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
@@ -334,6 +335,26 @@ static lv_res_t _data_verification_action(lv_obj_t *ddlist)
 		n_cfg.verification = new_selection;
 		nyx_changes_made = true;
 	}
+
+	return LV_RES_OK;
+}
+
+static lv_res_t _usb_ctrl_action(lv_obj_t *btn)
+{
+	n_cfg.usb_ctrl = !n_cfg.usb_ctrl;
+	nyx_changes_made = true;
+
+	if (!n_cfg.usb_ctrl)
+		lv_btn_set_state(btn, LV_BTN_STATE_REL);
+	else
+		lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
+
+	nyx_generic_onoff_toggle(btn);
+
+	if (n_cfg.usb_ctrl)
+		nyx_usb_ctrl_start();
+	else
+		nyx_usb_ctrl_stop();
 
 	return LV_RES_OK;
 }
@@ -1581,9 +1602,27 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 	lv_label_set_static_text(label_txt2,
 		"Sets the boot entries per line to 5. (Default is 4)\n"
 		"#C7EA46 This allows a total of 10 boot entries to be shown in Launch#\n"
-		"#C7EA46 and More Configs sections.#\n\n\n");
+		"#C7EA46 and More Configs sections.#");
 	lv_obj_set_style(label_txt2, &hint_small_style);
 	lv_obj_align(label_txt2, btn2, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
+
+	line_sep = lv_line_create(sw_h2, line_sep);
+	lv_obj_align(line_sep, label_txt2, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 4);
+
+	// Create USB control button.
+	lv_obj_t *btn_usb = lv_btn_create(sw_h2, NULL);
+	nyx_create_onoff_button(th, sw_h2, btn_usb, SYMBOL_USB" USB Control", _usb_ctrl_action, true);
+	lv_obj_align(btn_usb, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 10);
+	if (n_cfg.usb_ctrl)
+		lv_btn_set_state(btn_usb, LV_BTN_STATE_TGL_REL);
+	nyx_generic_onoff_toggle(btn_usb);
+
+	label_txt2 = lv_label_create(sw_h2, NULL);
+	lv_label_set_recolor(label_txt2, true);
+	lv_label_set_static_text(label_txt2,
+		"Control hekate from a PC over USB.\n\n\n");
+	lv_obj_set_style(label_txt2, &hint_small_style);
+	lv_obj_align(label_txt2, btn_usb, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
 
 	// Create the second column.
 	label_sep = lv_label_create(sw_h3, NULL);

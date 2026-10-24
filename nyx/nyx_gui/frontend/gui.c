@@ -29,6 +29,7 @@
 #include "../gfx/logos-gui.h"
 
 #include "../config.h"
+#include <usb/usb_hekate.h>
 #include <libs/fatfs/ff.h>
 
 extern volatile boot_cfg_t *b_cfg;
@@ -913,6 +914,7 @@ static void _launch_hos(u8 autoboot, u8 autoboot_list)
 
 	sd_end();
 
+	nyx_usb_ctrl_stop();
 	hw_deinit(false);
 
 	(*main_ptr)();
@@ -948,6 +950,7 @@ void reload_nyx(lv_obj_t *obj, bool force)
 
 	sd_end();
 
+	nyx_usb_ctrl_stop();
 	hw_deinit(false);
 
 	(*main_ptr)();
@@ -1395,6 +1398,7 @@ static void _update_status_bar(void *params)
 
 	lv_obj_realign(status_bar.temp_symbol);
 	lv_obj_realign(status_bar.temp_degrees);
+	lv_obj_realign(status_bar.usb);
 
 	// Set battery percent and charging symbol.
 	s_printf(label, " "SYMBOL_DOT" %d.%d%% ", (batt_percent >> 8) & 0xFF, (batt_percent & 0xFF) / 26);
@@ -1489,6 +1493,11 @@ typedef struct _launch_menu_entries_t
 static launch_menu_entries_t launch_ctxt;
 static lv_obj_t *launch_bg = NULL;
 static bool launch_bg_done = false;
+
+void nyx_launch_hos(u8 idx, u8 more_cfg)
+{
+	_launch_hos(idx, more_cfg);
+}
 
 static lv_res_t _launch_more_cfg_action(lv_obj_t *btn)
 {
@@ -2205,6 +2214,14 @@ static void _create_status_bar(lv_theme_t * th)
 	lv_obj_align(lbl_degrees, lbl_left, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 50, LV_DPI / 14);
 	status_bar.temp_degrees = lbl_degrees;
 
+	lv_obj_t *lbl_usb = lv_label_create(status_bar_bg, NULL);
+	lv_obj_set_style(lbl_usb, &hint_small_style_white);
+	lv_label_set_recolor(lbl_usb, true);
+	lv_label_set_static_text(lbl_usb, SYMBOL_DOT" USB: #8C8C8C waiting for PC#");
+	lv_obj_align(lbl_usb, lbl_degrees, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 10, 0);
+	lv_obj_set_hidden(lbl_usb, true);
+	status_bar.usb = lbl_usb;
+
 	// Middle button.
 	//! TODO: Utilize it for more.
 	lv_obj_t *btn_mid = lv_btn_create(status_bar_bg, NULL);
@@ -2474,6 +2491,8 @@ static void _nyx_main_menu(lv_theme_t * th)
 	// Option save button.
 	lv_tabview_set_tab_load_action(tv, _show_hide_save_button);
 
+	nyx_usb_ctrl_start();
+
 	// Check if Nyx was launched with a function set.
 	if (nyx_str->cfg & NYX_CFG_UMS)
 	{
@@ -2505,6 +2524,7 @@ void nyx_load_and_run()
 	lv_disp_drv_t disp_drv;
 	lv_disp_drv_init(&disp_drv);
 	disp_drv.disp_flush = _disp_fb_flush;
+	usb_hekate_set_screen((void *)NYX_FB2_ADDRESS);
 	lv_disp_drv_register(&disp_drv);
 
 	// Initialize Joy-Con.
@@ -2575,4 +2595,30 @@ void nyx_load_and_run()
 			usleep(125); // Min 20us.
 		}
 	}
+}
+void nyx_reboot(bool ofw)
+{
+	if (ofw)
+	{
+		power_set_state(REBOOT_BYPASS_FUSES);
+		return;
+	}
+
+	u8 dram_id = fuse_read_dramid(true);
+	bool t210_8gb_dramid = !h_cfg.t210b01 && dram_id == LPDDR4_ICOSA_8GB_SAMSUNG_K4FBE3D4HM_MGXX;
+
+	if (h_cfg.rcm_patched && !t210_8gb_dramid)
+		power_set_state(POWER_OFF_REBOOT);
+	else
+		power_set_state(REBOOT_RCM);
+}
+
+void nyx_status_bar_usb(u32 state)
+{
+	if (!status_bar.usb)
+		return;
+
+	lv_label_set_static_text(status_bar.usb, state == 2 ? SYMBOL_DOT" USB: #96FF00 PC connected#" : SYMBOL_DOT" USB: #8C8C8C waiting for PC#");
+	lv_obj_realign(status_bar.usb);
+	lv_obj_set_hidden(status_bar.usb, !state);
 }

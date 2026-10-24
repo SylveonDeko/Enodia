@@ -49,6 +49,7 @@ typedef struct _gui_status_bar_ctx
 	lv_obj_t *temp_degrees;
 	lv_obj_t *battery;
 	lv_obj_t *battery_more;
+	lv_obj_t *usb;
 } gui_status_bar_ctx;
 
 extern lv_style_t hint_small_style;
@@ -86,5 +87,10 @@ void nyx_create_onoff_button(lv_theme_t *th, lv_obj_t *parent, lv_obj_t *btn, co
 lv_res_t nyx_generic_onoff_toggle(lv_obj_t *btn);
 void manual_system_maintenance(bool refresh);
 void nyx_load_and_run();
+void nyx_launch_hos(u8 idx, u8 more_cfg);
+//! Reboot to hekate, or OFW with fuses bypassed.
+void nyx_reboot(bool ofw);
+//! Status bar text for USB control: 0 hidden, 1 enabled, 2 connected to a host.
+void nyx_status_bar_usb(u32 state);
 
 #endif

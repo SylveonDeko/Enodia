@@ -691,3 +691,188 @@ usb_desc_t usb_gadget_hid_touch_descriptors =
 	.ms_cid    = &usb_ms_cid_descriptor,
 	.mx_ext    = &usb_ms_ext_prop_descriptor_hid
 };
+
+static usb_dev_descr_t usb_device_descriptor_ctrl =
+{
+	.bLength         = 18,
+	.bDescriptorType = USB_DESCRIPTOR_DEVICE,
+	.bcdUSB          = 0x210,
+	.bDeviceClass    = 0x00,
+	.bDeviceSubClass = 0x00,
+	.bDeviceProtocol = 0x00,
+	.bMaxPacketSize  = 0x40,
+	.idVendor        = 0x11EC,
+	.idProduct       = 0xA7E3,
+	.bcdDevice       = 0x0101,
+	.iManufacturer   = 1,
+	.iProduct        = 2,
+	.iSerialNumber   = 3,
+	.bNumConfigs     = 1
+};
+
+static usb_cfg_simple_descr_t usb_configuration_descriptor_ctrl =
+{
+	.config.bLength               = 9,
+	.config.bDescriptorType       = USB_DESCRIPTOR_CONFIGURATION,
+	.config.wTotalLength          = 0x20,
+	.config.bNumInterfaces        = 0x01,
+	.config.bConfigurationValue   = 0x01,
+	.config.iConfiguration        = 0x00,
+	.config.bmAttributes          = USB_ATTR_SELF_POWERED | USB_ATTR_BUS_POWERED_RSVD,
+	.config.bMaxPower             = 32 / 2,
+
+	.interface.bLength            = 9,
+	.interface.bDescriptorType    = USB_DESCRIPTOR_INTERFACE,
+	.interface.bInterfaceNumber   = 0,
+	.interface.bAlternateSetting  = 0,
+	.interface.bNumEndpoints      = 2,
+	.interface.bInterfaceClass    = 0xFF, // Vendor specific.
+	.interface.bInterfaceSubClass = 0x00,
+	.interface.bInterfaceProtocol = 0x00,
+	.interface.iInterface         = 0x00,
+
+	.endpoint[0].bLength          = 7,
+	.endpoint[0].bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[0].bEndpointAddress = 0x81, // USB_EP_ADDR_BULK_IN.
+	.endpoint[0].bmAttributes     = USB_EP_TYPE_BULK,
+	.endpoint[0].wMaxPacketSize   = 0x200,
+	.endpoint[0].bInterval        = 0x00,
+
+	.endpoint[1].bLength          = 7,
+	.endpoint[1].bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[1].bEndpointAddress = 0x01, // USB_EP_ADDR_BULK_OUT.
+	.endpoint[1].bmAttributes     = USB_EP_TYPE_BULK,
+	.endpoint[1].wMaxPacketSize   = 0x200,
+	.endpoint[1].bInterval        = 0x00
+};
+
+static usb_cfg_simple_descr_t usb_other_speed_config_descriptor_ctrl =
+{
+	.config.bLength               = 9,
+	.config.bDescriptorType       = USB_DESCRIPTOR_OTHER_SPEED_CONFIGURATION,
+	.config.wTotalLength          = 0x20,
+	.config.bNumInterfaces        = 0x01,
+	.config.bConfigurationValue   = 0x01,
+	.config.iConfiguration        = 0x00,
+	.config.bmAttributes          = USB_ATTR_SELF_POWERED | USB_ATTR_BUS_POWERED_RSVD,
+	.config.bMaxPower             = 32 / 2,
+
+	.interface.bLength            = 9,
+	.interface.bDescriptorType    = USB_DESCRIPTOR_INTERFACE,
+	.interface.bInterfaceNumber   = 0,
+	.interface.bAlternateSetting  = 0,
+	.interface.bNumEndpoints      = 2,
+	.interface.bInterfaceClass    = 0xFF, // Vendor specific.
+	.interface.bInterfaceSubClass = 0x00,
+	.interface.bInterfaceProtocol = 0x00,
+	.interface.iInterface         = 0x00,
+
+	.endpoint[0].bLength          = 7,
+	.endpoint[0].bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[0].bEndpointAddress = 0x81, // USB_EP_ADDR_BULK_IN.
+	.endpoint[0].bmAttributes     = USB_EP_TYPE_BULK,
+	.endpoint[0].wMaxPacketSize   = 0x40,
+	.endpoint[0].bInterval        = 0x00,
+
+	.endpoint[1].bLength          = 7,
+	.endpoint[1].bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[1].bEndpointAddress = 0x01, // USB_EP_ADDR_BULK_OUT.
+	.endpoint[1].bmAttributes     = USB_EP_TYPE_BULK,
+	.endpoint[1].wMaxPacketSize   = 0x40,
+	.endpoint[1].bInterval        = 0x00
+};
+
+static usb_cfg_ss_simple_descr_t usb_ss_config_descriptor_ctrl =
+{
+	.config.bLength               = 9,
+	.config.bDescriptorType       = USB_DESCRIPTOR_CONFIGURATION,
+	.config.wTotalLength          = sizeof(usb_cfg_ss_simple_descr_t),
+	.config.bNumInterfaces        = 0x01,
+	.config.bConfigurationValue   = 0x01,
+	.config.iConfiguration        = 0x00,
+	.config.bmAttributes          = USB_ATTR_SELF_POWERED | USB_ATTR_BUS_POWERED_RSVD,
+	.config.bMaxPower             = 32 / 8,
+
+	.interface.bLength            = 9,
+	.interface.bDescriptorType    = USB_DESCRIPTOR_INTERFACE,
+	.interface.bInterfaceNumber   = 0,
+	.interface.bAlternateSetting  = 0,
+	.interface.bNumEndpoints      = 2,
+	.interface.bInterfaceClass    = 0xFF, // Vendor specific.
+	.interface.bInterfaceSubClass = 0x00,
+	.interface.bInterfaceProtocol = 0x00,
+	.interface.iInterface         = 0x00,
+
+	.endpoint[0].endpoint.bLength          = 7,
+	.endpoint[0].endpoint.bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[0].endpoint.bEndpointAddress = 0x81, // USB_EP_ADDR_BULK_IN.
+	.endpoint[0].endpoint.bmAttributes     = USB_EP_TYPE_BULK,
+	.endpoint[0].endpoint.wMaxPacketSize   = 0x400,
+	.endpoint[0].endpoint.bInterval        = 0x00,
+
+	.endpoint[0].companion.bLength           = 6,
+	.endpoint[0].companion.bDescriptorType   = USB_DESCRIPTOR_SS_EP_COMPANION,
+	.endpoint[0].companion.bMaxBurst         = 0,
+	.endpoint[0].companion.bmAttributes      = 0,
+	.endpoint[0].companion.wBytesPerInterval = 0,
+
+	.endpoint[1].endpoint.bLength          = 7,
+	.endpoint[1].endpoint.bDescriptorType  = USB_DESCRIPTOR_ENDPOINT,
+	.endpoint[1].endpoint.bEndpointAddress = 0x01, // USB_EP_ADDR_BULK_OUT.
+	.endpoint[1].endpoint.bmAttributes     = USB_EP_TYPE_BULK,
+	.endpoint[1].endpoint.wMaxPacketSize   = 0x400,
+	.endpoint[1].endpoint.bInterval        = 0x00,
+
+	.endpoint[1].companion.bLength           = 6,
+	.endpoint[1].companion.bDescriptorType   = USB_DESCRIPTOR_SS_EP_COMPANION,
+	.endpoint[1].companion.bMaxBurst         = 0,
+	.endpoint[1].companion.bmAttributes      = 0,
+	.endpoint[1].companion.wBytesPerInterval = 0
+};
+
+static u8 usb_vendor_string_descriptor_ctrl[32] =
+{
+	26, 0x03,
+	'N', 0, 'y', 0, 'x', 0, ' ', 0, 'U', 0, 'S', 0, 'B', 0, ' ', 0,
+	'C', 0, 't', 0, 'r', 0, 'l', 0
+};
+
+static u8 usb_product_string_descriptor_ctrl[22] =
+{
+	16, 0x03,
+	'C', 0, 'o', 0, 'n', 0, 't', 0, 'r', 0, 'o', 0, 'l', 0
+};
+
+static usb_ms_cid_descr_t usb_ms_cid_descriptor_ctrl =
+{
+	.dLength          = 0x28,
+	.wVersion         = 0x100,
+	.wCompatibilityId = USB_DESCRIPTOR_MS_COMPAT_ID,
+	.bSections        = 1,
+	.bInterfaceNumber = 0,
+	.bReserved1       = 1,
+
+	.bCompatibleId[0] = 'W',
+	.bCompatibleId[1] = 'I',
+	.bCompatibleId[2] = 'N',
+	.bCompatibleId[3] = 'U',
+	.bCompatibleId[4] = 'S',
+	.bCompatibleId[5] = 'B',
+};
+
+usb_desc_t usb_gadget_ctrl_descriptors =
+{
+	.dev       = &usb_device_descriptor_ctrl,
+	.dev_qual  = &usb_device_qualifier_descriptor,
+	.cfg       = &usb_configuration_descriptor_ctrl,
+	.cfg_other = &usb_other_speed_config_descriptor_ctrl,
+	.cfg_ss    = &usb_ss_config_descriptor_ctrl,
+	.dev_bot   = &usb_device_binary_object_descriptor,
+	.vendor    = usb_vendor_string_descriptor_ctrl,
+	.product   = usb_product_string_descriptor_ctrl,
+	.serial    = usb_serial_string_descriptor,
+	.lang_id   = usb_lang_id_string_descriptor,
+	.ms_os     = &usb_ms_os_descriptor,
+	.ms_cid    = &usb_ms_cid_descriptor_ctrl,
+	.mx_ext    = &usb_ms_ext_prop_descriptor_hid
+};

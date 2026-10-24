@@ -19,6 +19,7 @@
 #include <stdlib.h>
 
 #include <bdk.h>
+#include <usb/usb_hekate.h>
 
 #include "gui.h"
 #include "gui_tools.h"
@@ -33,6 +34,10 @@
 #include <libs/fatfs/ff.h>
 
 lv_obj_t *ums_mbox;
+
+static bool usb_msc_emmc_read_only;
+
+static void _run_ums_type(u8 type);
 
 extern char *emmcsn_path_impl(char *path, char *sub_dir, char *filename, sdmmc_storage_t *storage);
 
@@ -209,7 +214,9 @@ static lv_res_t _create_mbox_hid(usb_ctxt_t *usbs)
 	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_top(mbox, true);
 
+	nyx_usb_ctrl_stop();
 	usb_device_gadget_hid(usbs);
+	nyx_usb_ctrl_start();
 
 	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
 
@@ -281,21 +288,22 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 		{
 			lv_label_set_static_text(lbl_tip,
 				"Note: To end it, #C7EA46 safely eject# from inside the OS.\n"
-				"       #FFDD00 DO NOT remove the cable!#");
+				"#FFDD00 DO NOT remove the cable!#");
 		}
 		else
 		{
 			lv_label_set_static_text(lbl_tip,
 				"Note: To end it, #C7EA46 safely eject# from inside the OS.\n"
-				"       #FFDD00 If it's not mounted, you might need to remove the cable!#");
+				"#FFDD00 If it's not mounted, you might need to remove the cable!#");
 		}
 	}
 	else
 	{
 		lv_label_set_static_text(lbl_tip,
 			"Note: To end it, #C7EA46 safely eject# from inside the OS\n"
-			"       or by removing the cable!#");
+			"or by removing the cable!#");
 	}
+	lv_label_set_align(lbl_tip, LV_LABEL_ALIGN_CENTER);
 	lv_obj_set_style(lbl_tip, &hint_small_style);
 
 	lv_mbox_add_btns(mbox, mbox_btn_map_dis, nyx_mbox_action);
@@ -306,6 +314,7 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	// Dim backlight.
 	display_backlight_brightness(20, 1000);
 
+	nyx_usb_ctrl_stop();
 	usb_device_gadget_ums(usbs);
 
 	// Restore backlight.
@@ -314,6 +323,37 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
 
 	ums_mbox = dark_bg;
+
+	switch (usbs->action)
+	{
+	case UMS_ACTION_REBOOT:
+		nyx_reboot(false);
+		break;
+	case UMS_ACTION_RELOAD:
+		reload_nyx(NULL, true);
+		break;
+	case UMS_ACTION_REBOOT_OFW:
+		nyx_reboot(true);
+		break;
+	case UMS_ACTION_REBOOT_RCM:
+		power_set_state(REBOOT_RCM);
+		break;
+	case UMS_ACTION_POWER_OFF:
+		power_set_state(POWER_OFF_RESET);
+		break;
+	case UMS_ACTION_LAUNCH:
+		nyx_launch_hos(usbs->action_arg, 0);
+		break;
+	case UMS_ACTION_LAUNCH_MORE_CFG:
+		nyx_launch_hos(usbs->action_arg, 1);
+		break;
+	case UMS_ACTION_UMS:
+		usb_msc_emmc_read_only = usbs->action_arg & HEKATE_USB_UMS_RO;
+		_run_ums_type(usbs->action_arg & ~HEKATE_USB_UMS_RO);
+		return LV_RES_OK;
+	}
+
+	nyx_usb_ctrl_start();
 
 	return LV_RES_OK;
 }
@@ -403,7 +443,6 @@ static lv_res_t _action_hid_touch(lv_obj_t *btn)
 }
 */
 
-static bool usb_msc_emmc_read_only;
 lv_res_t action_ums_sd(lv_obj_t *btn)
 {
 	usb_ctxt_t usbs;
@@ -627,16 +666,8 @@ static lv_res_t _action_ums_emuemmc_gpp(lv_obj_t *btn)
 	return LV_RES_OK;
 }
 
-void nyx_run_ums(void *param)
+static void _run_ums_type(u8 type)
 {
-	u32 *cfg = (u32 *)param;
-
-	u8 type = (*cfg) >> 24;
-	*cfg = *cfg & (~NYX_CFG_EXTRA);
-
-	// Disable read only flag.
-	usb_msc_emmc_read_only = false;
-
 	switch (type)
 	{
 	case NYX_UMS_SD_CARD:
@@ -661,6 +692,106 @@ void nyx_run_ums(void *param)
 		_action_ums_emuemmc_gpp(NULL);
 		break;
 	}
+}
+
+void nyx_run_ums(void *param)
+{
+	u32 *cfg = param;
+
+	u8 type = (*cfg) >> 24;
+	*cfg = *cfg & (~NYX_CFG_EXTRA);
+
+	// Disable read only flag.
+	usb_msc_emmc_read_only = false;
+
+	_run_ums_type(type);
+}
+
+static usb_ctxt_t usb_ctrl_ctxt;
+static lv_task_t *usb_ctrl_task;
+
+static void _usb_ctrl_set_text(void *lbl, const char *text)
+{
+	nyx_status_bar_usb(text[0] ? 2 : 1);
+}
+
+static void _usb_ctrl_poll(void *param)
+{
+	if (!usb_device_gadget_ctrl_poll(&usb_ctrl_ctxt))
+		return;
+
+	u32 action = usb_ctrl_ctxt.action;
+	u32 arg    = usb_ctrl_ctxt.action_arg;
+	usb_ctrl_ctxt.action = UMS_ACTION_NONE;
+
+	switch (action)
+	{
+	case UMS_ACTION_REBOOT:
+		nyx_usb_ctrl_stop();
+		nyx_reboot(false);
+		break;
+	case UMS_ACTION_RELOAD:
+		nyx_usb_ctrl_stop();
+		reload_nyx(NULL, true);
+		break;
+	case UMS_ACTION_REBOOT_OFW:
+		nyx_usb_ctrl_stop();
+		nyx_reboot(true);
+		break;
+	case UMS_ACTION_REBOOT_RCM:
+		nyx_usb_ctrl_stop();
+		power_set_state(REBOOT_RCM);
+		break;
+	case UMS_ACTION_POWER_OFF:
+		nyx_usb_ctrl_stop();
+		power_set_state(POWER_OFF_RESET);
+		break;
+	case UMS_ACTION_LAUNCH:
+		nyx_launch_hos(arg, 0);
+		break;
+	case UMS_ACTION_LAUNCH_MORE_CFG:
+		nyx_launch_hos(arg, 1);
+		break;
+	case UMS_ACTION_UMS:
+		usb_msc_emmc_read_only = arg & HEKATE_USB_UMS_RO;
+		_run_ums_type(arg & ~HEKATE_USB_UMS_RO);
+		break;
+	}
+}
+
+void nyx_usb_ctrl_start()
+{
+	if (!n_cfg.usb_ctrl || !usb_device_gadget_ctrl_supported())
+		return;
+
+	if (!sd_mount())
+	{
+		usb_hekate_scan_boot_entries();
+		sd_unmount();
+	}
+	else
+		usb_hekate_clear_boot_entries();
+
+	usb_ctrl_ctxt.label    = NULL;
+	usb_ctrl_ctxt.set_text = _usb_ctrl_set_text;
+
+	if (usb_device_gadget_ctrl_start(&usb_ctrl_ctxt))
+		return;
+
+	if (!usb_ctrl_task)
+		usb_ctrl_task = lv_task_create(_usb_ctrl_poll, 1, LV_TASK_PRIO_LOW, NULL);
+}
+
+void nyx_usb_ctrl_stop()
+{
+	if (usb_ctrl_task)
+	{
+		lv_task_del(usb_ctrl_task);
+		usb_ctrl_task = NULL;
+	}
+
+	usb_device_gadget_ctrl_end();
+	nyx_status_bar_usb(0);
 }
 
 static lv_res_t _emmc_read_only_toggle(lv_obj_t *btn)

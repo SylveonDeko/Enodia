@@ -50,6 +50,7 @@ typedef enum _usb_gadget_type
 	USB_GADGET_UMS          = 0,
 	USB_GADGET_HID_GAMEPAD  = 1,
 	USB_GADGET_HID_TOUCHPAD = 2,
+	USB_GADGET_HEKATE_CTRL  = 3,
 } usb_gadget_type;
 
 typedef enum {
@@ -218,12 +219,35 @@ typedef struct _usb_ctxt_t
 	void (*system_maintenance)(bool);
 	void *label;
 	void (*set_text)(void *, const char *);
+
+	// Action requested by the host over UMS. Set when the gadget returns.
+	u32 action;
+	u32 action_arg;
 } usb_ctxt_t;
+
+typedef enum {
+	UMS_ACTION_NONE = 0,
+	UMS_ACTION_END,
+	UMS_ACTION_REBOOT,
+	UMS_ACTION_REBOOT_RCM,
+	UMS_ACTION_POWER_OFF,
+	UMS_ACTION_LAUNCH,
+	UMS_ACTION_LAUNCH_MORE_CFG,
+	UMS_ACTION_UMS,
+	UMS_ACTION_REBOOT_OFW,
+	UMS_ACTION_RELOAD
+} ums_action_t;
 
 void usb_device_get_ops(usb_ops_t *ops);
 void xusb_device_get_ops(usb_ops_t *ops);
 
 int  usb_device_gadget_ums(usb_ctxt_t *usbs);
 int  usb_device_gadget_hid(usb_ctxt_t *usbs);
+
+bool usb_device_gadget_ctrl_supported();
+int  usb_device_gadget_ctrl_start(usb_ctxt_t *usbs);
+bool usb_device_gadget_ctrl_poll(usb_ctxt_t *usbs);
+bool usb_device_gadget_ctrl_connected();
+void usb_device_gadget_ctrl_end();
 
 #endif

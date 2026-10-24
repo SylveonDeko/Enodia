@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include <usb/usbd.h>
+#include <usb/usb_hekate.h>
 #include <gfx_utils.h>
 #include <soc/hw_init.h>
 #include <soc/timer.h>
@@ -215,6 +216,9 @@ typedef struct _usbd_gadget_ums_t {
 	logical_unit_t lun;
 
 	enum ums_state state; // For exception handling.
+
+	u32  action;
+	u32  action_arg;
 
 	enum data_direction data_dir;
 	u32  data_size;
@@ -1122,6 +1126,125 @@ DPRINTF("File read %X @ %X\n", amount, lba_offset);
 	return UMS_RES_OK;
 }
 
+static int _scsi_hekate_info(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
+{
+	usb_hekate_info_fill((usb_hekate_info_t *)bulk_ctxt->bulk_in_buf, ums->lun.type, ums->lun.partition, ums->lun.num_sectors, ums->lun.ro);
+
+	return sizeof(usb_hekate_info_t);
+}
+
+static int _scsi_hekate_entries(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
+{
+	const char *entries = usb_hekate_boot_entries();
+	u32 size = MIN(strlen(entries), ums->data_size_from_cmnd);
+
+	memcpy(bulk_ctxt->bulk_in_buf, entries, size);
+
+	return size;
+}
+
+static int _scsi_hekate_screen(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
+{
+	u32 size = usb_hekate_screen_copy(bulk_ctxt->bulk_in_buf, get_array_be_to_le32(&ums->cmnd[2]), ums->data_size_from_cmnd);
+
+	if (!size)
+	{
+		ums->lun.sense_data = SS_INVALID_FIELD_IN_CDB;
+		return UMS_RES_INVALID_ARG;
+	}
+
+	return size;
+}
+
+static int _scsi_hekate_text(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
+{
+	static char text[HEKATE_USB_TEXT_MAX + 1];
+	u32 size = MIN(ums->data_size_from_cmnd, HEKATE_USB_TEXT_MAX);
+
+	if (!size)
+		return UMS_RES_OK;
+
+	bulk_ctxt->bulk_out_length = size;
+	_transfer_start(ums, bulk_ctxt, bulk_ctxt->bulk_out, USB_XFER_SYNCED_DATA);
+	bulk_ctxt->bulk_out_buf_state = BUF_STATE_EMPTY;
+	ums->usb_amount_left -= size;
+	ums->residue         -= bulk_ctxt->bulk_out_length_actual;
+
+	if (bulk_ctxt->bulk_out_status || bulk_ctxt->bulk_out_length_actual < size)
+		return UMS_RES_IO_ERROR;
+
+	memcpy(text, bulk_ctxt->bulk_out_buf, size);
+	text[size] = 0;
+	ums->set_text(ums->label, text);
+
+	return UMS_RES_OK;
+}
+
+static int _scsi_hekate_ctrl(usbd_gadget_ums_t *ums)
+{
+	u32 action = ums->cmnd[2];
+
+	if (!usb_hekate_action_valid(action, ums->cmnd[3]))
+	{
+		ums->lun.sense_data = SS_INVALID_FIELD_IN_CDB;
+		return UMS_RES_INVALID_ARG;
+	}
+
+	ums->action     = action;
+	ums->action_arg = ums->cmnd[3];
+
+	return UMS_RES_OK;
+}
+
+static int _scsi_hekate_hash(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
+{
+	u32 lba     = get_array_be_to_le32(&ums->cmnd[2]);
+	u32 sectors = get_array_be_to_le32(&ums->cmnd[6]);
+	u8 *buf     = (u8 *)SDXC_BUF_ALIGNED;
+	u8 *hash    = bulk_ctxt->bulk_in_buf;
+	const u32 chunk = SZ_4M >> UMS_DISK_LBA_SHIFT;
+
+	if (!sectors || lba >= ums->lun.num_sectors || sectors > ums->lun.num_sectors - lba)
+	{
+		ums->lun.sense_data = SS_LOGICAL_BLOCK_ADDRESS_OUT_OF_RANGE;
+		return UMS_RES_INVALID_ARG;
+	}
+
+	u64 total = (u64)sectors << UMS_DISK_LBA_SHIFT;
+	u32 done  = 0;
+
+	ums->set_text(ums->label, "#C7EA46 Status:# Hashing for host");
+
+	while (done < sectors)
+	{
+		u32 num = MIN(sectors - done, chunk);
+		if (sdmmc_storage_read(ums->lun.storage, ums->lun.offset + lba + done, num, buf))
+		{
+			ums->lun.sense_data      = SS_UNRECOVERED_READ_ERROR;
+			ums->lun.sense_data_info = lba + done;
+			ums->lun.info_valid      = 1;
+			return UMS_RES_INVALID_ARG;
+		}
+
+		u32 size = num << UMS_DISK_LBA_SHIFT;
+		if (sectors <= chunk)
+			se_sha_hash_256_oneshot(hash, buf, size);
+		else if (!done)
+			se_sha_hash_256_partial_start(hash, buf, size, true);
+		else if (done + num < sectors)
+			se_sha_hash_256_partial_update(hash, buf, size, true);
+		else
+			se_sha_hash_256_partial_end(hash, total, buf, size, true);
+
+		done += num;
+		ums->system_maintenance(false);
+	}
+
+	ums->set_text(ums->label, "#C7EA46 Status:# Running");
+
+	return SE_SHA_256_SIZE;
+}
+
 static int _scsi_inquiry(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 {
 	u8 *buf = bulk_ctxt->bulk_in_buf;
@@ -1760,6 +1883,48 @@ static int _parse_scsi_cmd(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 			reply = _scsi_verify(ums, bulk_ctxt);
 		break;
 
+	case SC_HEKATE_INFO:
+		ums->data_size_from_cmnd = get_array_be_to_le16(&ums->cmnd[7]);
+		reply = _check_scsi_cmd(ums, 10, DATA_DIR_TO_HOST, (3<<7), 0);
+		if (reply == 0)
+			reply = _scsi_hekate_info(ums, bulk_ctxt);
+		break;
+
+	case SC_HEKATE_TEXT:
+		ums->data_size_from_cmnd = get_array_be_to_le16(&ums->cmnd[7]);
+		reply = _check_scsi_cmd(ums, 10, DATA_DIR_FROM_HOST, (3<<7), 0);
+		if (reply == 0)
+			reply = _scsi_hekate_text(ums, bulk_ctxt);
+		break;
+
+	case SC_HEKATE_CTRL:
+		ums->data_size_from_cmnd = 0;
+		reply = _check_scsi_cmd(ums, 10, DATA_DIR_NONE, (3<<2), 0);
+		if (reply == 0)
+			reply = _scsi_hekate_ctrl(ums);
+		break;
+
+	case SC_HEKATE_HASH:
+		ums->data_size_from_cmnd = SE_SHA_256_SIZE;
+		reply = _check_scsi_cmd(ums, 12, DATA_DIR_TO_HOST, (0xff<<2), 1);
+		if (reply == 0)
+			reply = _scsi_hekate_hash(ums, bulk_ctxt);
+		break;
+
+	case SC_HEKATE_ENTRIES:
+		ums->data_size_from_cmnd = get_array_be_to_le16(&ums->cmnd[7]);
+		reply = _check_scsi_cmd(ums, 10, DATA_DIR_TO_HOST, (3<<7), 0);
+		if (reply == 0)
+			reply = _scsi_hekate_entries(ums, bulk_ctxt);
+		break;
+
+	case SC_HEKATE_SCREEN:
+		ums->data_size_from_cmnd = get_array_be_to_le32(&ums->cmnd[6]);
+		reply = _check_scsi_cmd(ums, 10, DATA_DIR_TO_HOST, (0xFF<<2), 0);
+		if (reply == 0)
+			reply = _scsi_hekate_screen(ums, bulk_ctxt);
+		break;
+
 	case SC_WRITE_6:
 		len = ums->cmnd[4];
 		ums->data_size_from_cmnd = (len == 0 ? 256 : len) << UMS_DISK_LBA_SHIFT;
@@ -2265,7 +2430,9 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 		return 1;
 	}
 
-	ums.state = UMS_STATE_NORMAL;
+	ums.state  = UMS_STATE_NORMAL;
+	ums.action = UMS_ACTION_NONE;
+	usbs->action = UMS_ACTION_NONE;
 	ums.can_stall = 0;
 
 	ums.bulk_ctxt.bulk_in     = USB_EP_BULK_IN;
@@ -2302,6 +2469,7 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 			res = 1;
 			goto init_fail;
 		}
+		usb_hekate_scan_boot_entries();
 		sd_unmount();
 
 		sd_storage_cache_enable(&sd_storage, true, (u8 *)SDXC_BUF_ALIGNED);
@@ -2321,6 +2489,13 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 
 		ums.lun.sdmmc   = &emmc_sdmmc;
 		ums.lun.storage = &emmc_storage;
+
+		usb_hekate_clear_boot_entries();
+		if (!sd_mount())
+		{
+			usb_hekate_scan_boot_entries();
+			sd_unmount();
+		}
 	}
 
 	ums.set_text(ums.label, "#C7EA46 Status:# Waiting for connection");
@@ -2387,7 +2562,14 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 			continue;
 
 		_send_status(&ums, &ums.bulk_ctxt);
+
+		// Host requested an action. Leave after the status was sent.
+		if (ums.action)
+			raise_exception(&ums, UMS_STATE_EXIT);
 	} while (ums.state != UMS_STATE_TERMINATED);
+
+	usbs->action     = ums.action;
+	usbs->action_arg = ums.action_arg;
 
 	if (ums.lun.prevent_medium_removal)
 		ums.set_text(ums.label, "#FFDD00 Error:# Disk unsafely ejected");
