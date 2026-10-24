@@ -1505,10 +1505,6 @@ static void _check_nyx_changes()
 
 static lv_res_t _action_win_nyx_options_close(lv_obj_t *btn)
 {
-	// Hide status bar options save button.
-	lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
-	lv_obj_set_click(status_bar.mid, false);
-
 	lv_res_t res = nyx_win_close_action(btn);
 
 	_check_nyx_changes();
@@ -1521,6 +1517,7 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 	lv_theme_t *th = lv_theme_get_current();
 
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_HOME" Nyx Settings", _action_win_nyx_options_close);
+	lv_win_add_btn(win, NULL, SYMBOL_SAVE" Save Options", _save_nyx_options_action);
 
 	static lv_style_t h_style;
 	lv_style_copy(&h_style, &lv_style_transp);
@@ -1724,11 +1721,6 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 	lv_obj_set_style(label_txt2, &hint_small_style);
 	lv_obj_align(label_txt2, btn5, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 4);
 
-	// Enable save options button in status bar and set action.
-	lv_btn_set_action(status_bar.mid, LV_BTN_ACTION_CLICK, _save_nyx_options_action);
-	lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
-	lv_obj_set_click(status_bar.mid, true);
-
 	lv_obj_set_top(l_cont, true); // Set the ddlist container at top.
 	lv_obj_set_parent(ddlist, l_cont); // Reorder ddlist.
 	lv_obj_set_top(ddlist, true);
@@ -1907,7 +1899,7 @@ void create_tab_options(lv_theme_t *th, lv_obj_t *parent)
 	lv_label_set_recolor(label_txt2, true);
 	lv_label_set_static_text(label_txt2,
 		"If #FF8000 FSS0# is used in the selected boot entry, the reboot 2 payload\n"
-		"binary will be checked and forced to be updated to hekate.\n\n\n\n");
+		"binary will be checked and forced to be updated to hekate.");
 	lv_obj_set_style(label_txt2, &hint_small_style);
 	lv_obj_align(label_txt2, btn4, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
 

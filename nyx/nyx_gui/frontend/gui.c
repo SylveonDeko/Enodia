@@ -402,6 +402,80 @@ static bool _fts_touch_read(lv_indev_data_t *data)
 	return false; // No buffering so no more data read.
 }
 
+static lv_obj_t *main_tv;
+static u32 scr_base_children;
+
+static bool _obj_is(lv_obj_t *obj, const char *type_name)
+{
+	lv_obj_type_t type;
+	lv_obj_get_type(obj, &type);
+	for (u32 i = 0; i < LV_MAX_ANCESTOR_NUM && type.type[i]; i++)
+		if (!strcmp(type.type[i], type_name))
+			return true;
+
+	return false;
+}
+
+// The Close button is the first one added to a window header, so the last in its child list.
+static lv_obj_t *_win_close_btn(lv_obj_t *obj)
+{
+	if (!_obj_is(obj, "lv_win"))
+		return NULL;
+
+	lv_win_ext_t *ext = lv_obj_get_ext_attr(obj);
+	for (lv_obj_t *child = lv_obj_get_child_back(ext->header, NULL); child; child = lv_obj_get_child_back(ext->header, child))
+		if (_obj_is(child, "lv_btn"))
+			return child;
+
+	return NULL;
+}
+
+// L and R step through the tabs while nothing covers them, Home closes the open windows and shows Home.
+static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
+{
+	static bool l_prev, r_prev, home_prev;
+	bool l_edge = jc_pad->l && !l_prev;
+	bool r_edge = jc_pad->r && !r_prev;
+	bool home_edge = jc_pad->home && !home_prev;
+	l_prev = jc_pad->l;
+	r_prev = jc_pad->r;
+	home_prev = jc_pad->home;
+
+	if (!main_tv)
+		return;
+
+	lv_obj_t *scr = lv_scr_act();
+
+	if (home_edge)
+	{
+		// Close from the top through each window's own action, so its cleanup runs. Message boxes stay.
+		for (u32 i = 0; i < 8 && lv_obj_count_children(scr) > scr_base_children; i++)
+		{
+			lv_obj_t *btn = _win_close_btn(lv_obj_get_child(scr, NULL));
+			lv_action_t action = btn ? lv_btn_get_action(btn, LV_BTN_ACTION_CLICK) : NULL;
+			if (!action)
+				break;
+
+			action(btn);
+		}
+		close_btn = NULL;
+
+		if (lv_obj_count_children(scr) <= scr_base_children)
+			lv_tabview_set_tab_act(main_tv, 1, false);
+
+		return;
+	}
+
+	if ((!l_edge && !r_edge) || lv_obj_count_children(scr) > scr_base_children)
+		return;
+
+	u16 cur = lv_tabview_get_tab_act(main_tv);
+	if (l_edge && cur > 0)
+		lv_tabview_set_tab_act(main_tv, cur - 1, false);
+	else if (r_edge && cur + 1 < lv_tabview_get_tab_count(main_tv))
+		lv_tabview_set_tab_act(main_tv, cur + 1, false);
+}
+
 static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 {
 	// Poll Joy-Con.
@@ -412,6 +486,8 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 		data->state = LV_INDEV_STATE_REL;
 		return false;
 	}
+
+	_jc_shortcuts(jc_pad);
 
 	// Take a screenshot if Capture button is pressed.
 	if (jc_pad->cap)
@@ -913,7 +989,7 @@ lv_obj_t *nyx_create_standard_window(const char *win_title, lv_action_t close_ac
 	lv_obj_t *win = lv_win_create(lv_scr_act(), NULL);
 	lv_win_set_title(win, win_title);
 	lv_win_set_style(win, LV_WIN_STYLE_BG, &win_bg_style);
-	lv_obj_set_size(win, LV_HOR_RES, LV_VER_RES);
+	lv_obj_set_size(win, LV_HOR_RES, 656); // End above the status bar.
 
 	if (!close_action)
 		close_btn = lv_win_add_btn(win, NULL, SYMBOL_CLOSE" Close", nyx_win_close_action);
@@ -2267,7 +2343,7 @@ static void _create_tab_home(lv_theme_t *th, lv_obj_t *parent)
 	lv_obj_align(btn_reload, btn_reboot, LV_ALIGN_OUT_LEFT_MID, 0, 0);
 }
 
-static lv_res_t _save_options_action(lv_obj_t *btn)
+lv_res_t nyx_save_options_action(lv_obj_t *btn)
 {
 	static const char * mbox_btn_map[] = {"\251", "\222OK!", "\251", ""};
 	lv_obj_t * mbox = lv_mbox_create(lv_scr_act(), NULL);
@@ -2350,7 +2426,6 @@ static void _create_status_bar(lv_theme_t * th)
 	status_bar.usb = lbl_usb;
 
 	// Middle button.
-	//! TODO: Utilize it for more.
 	lv_obj_t *btn_mid = lv_btn_create(status_bar_bg, NULL);
 	lv_obj_t *lbl_mid = lv_label_create(btn_mid, NULL);
 	lv_label_set_static_text(lbl_mid, "Save Options");
@@ -2360,7 +2435,7 @@ static void _create_status_bar(lv_theme_t * th)
 	lv_obj_set_opa_scale(btn_mid, LV_OPA_0);
 	lv_obj_set_opa_scale_enable(btn_mid, true);
 	lv_obj_set_click(btn_mid, false);
-	lv_btn_set_action(btn_mid, LV_BTN_ACTION_CLICK, _save_options_action);
+	lv_btn_set_action(btn_mid, LV_BTN_ACTION_CLICK, nyx_save_options_action);
 }
 
 static lv_res_t _create_mbox_save_changes_action(lv_obj_t *btns, const char * txt)
@@ -2370,7 +2445,7 @@ static lv_res_t _create_mbox_save_changes_action(lv_obj_t *btns, const char * tx
 	nyx_mbox_action(btns, txt);
 
 	if (!btn_idx)
-		_save_options_action(NULL);
+		nyx_save_options_action(NULL);
 
 	return LV_RES_INV;
 }
@@ -2401,11 +2476,10 @@ void nyx_check_ini_changes()
 	}
 }
 
-static lv_res_t _show_hide_save_button(lv_obj_t *tv, uint16_t tab_idx)
+static lv_res_t _tab_load_action(lv_obj_t *tv, uint16_t tab_idx)
 {
 	if (tab_idx == 4) // Options.
 	{
-		lv_btn_set_action(status_bar.mid, LV_BTN_ACTION_CLICK, _save_options_action);
 		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
 		lv_obj_set_click(status_bar.mid, true);
 	}
@@ -2615,8 +2689,11 @@ static void _nyx_main_menu(lv_theme_t * th)
 	lv_obj_set_pos(line, LV_DPI * 3 / 10, 656);
 	lv_obj_set_top(line, true);
 
-	// Option save button.
-	lv_tabview_set_tab_load_action(tv, _show_hide_save_button);
+	// Check for unsaved options when leaving the tab.
+	lv_tabview_set_tab_load_action(tv, _tab_load_action);
+
+	main_tv = tv;
+	scr_base_children = lv_obj_count_children(scr);
 
 #ifdef __aarch64__
 	arch_idle_init();
