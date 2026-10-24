@@ -22,6 +22,7 @@
 #include "elfload/elfload.h"
 #include <module.h>
 #include <mem/heap.h>
+#include <soc/bpmp.h>
 #include <storage/sd.h>
 #include <utils/types.h>
 
@@ -44,6 +45,15 @@ static void *_ianos_alloc_cb(el_ctx *ctx, Elf_Addr phys, Elf_Addr virt, Elf_Addr
 	return (void *)virt;
 }
 
+static void _ianos_sync_code(void *buf, u32 size)
+{
+#ifdef __aarch64__
+	// Instruction fetches must see the relocated code, not stale lines.
+	bpmp_cache_clean_range(buf, size);
+	__asm__ volatile("dsb ish; ic iallu; dsb ish; isb" ::: "memory");
+#endif
+}
+
 static el_status _ianos_read_cb(el_ctx *ctx, void *dest, size_t nb, size_t offset)
 {
 	memcpy(dest, (void *)(ctx->eaddr + offset), nb);
@@ -51,10 +61,26 @@ static el_status _ianos_read_cb(el_ctx *ctx, void *dest, size_t nb, size_t offse
 	return EL_OK;
 }
 
+static void *_ianos_alloc_image(el_ctx *ctx, void **raw)
+{
+	// Honor the segment alignment. AArch64 position independent code also addresses data by 4KB page.
+	uptr align = MAX(ctx->align, 0x10);
+#ifdef __aarch64__
+	align = MAX(align, SZ_4K);
+#endif
+
+	*raw = malloc(ctx->memsz + align);
+	if (!*raw)
+		return NULL;
+
+	return (void *)ALIGN((uptr)*raw, align);
+}
+
 //TODO: Support shared libraries.
 int ianos_loader(ianos_lib_t *lib, char *path)
 {
 	el_ctx ctx;
+	void *raw = NULL;
 	lib->buf = NULL;
 	if (!lib->bdk)
 		lib->bdk = &_bdk_params;
@@ -76,7 +102,7 @@ int ianos_loader(ianos_lib_t *lib, char *path)
 	switch (lib->type & ~IA_SHARED_LIB)
 	{
 	case IA_DRAM_LIB:
-		lib->buf = malloc(ctx.memsz); // Aligned to 0x10 by default.
+		lib->buf = _ianos_alloc_image(&ctx, &raw);
 		break;
 
 	case IA_IRAM_LIB:
@@ -84,7 +110,7 @@ int ianos_loader(ianos_lib_t *lib, char *path)
 
 	case IA_AUTO_LIB: // Default to DRAM for now.
 	default:
-		lib->buf = malloc(ctx.memsz); // Aligned to 0x10 by default.
+		lib->buf = _ianos_alloc_image(&ctx, &raw);
 		break;
 	}
 
@@ -99,6 +125,7 @@ int ianos_loader(ianos_lib_t *lib, char *path)
 	if (el_relocate(&ctx))
 		goto error;
 
+	_ianos_sync_code(lib->buf, ctx.memsz);
 	free((void *)ctx.eaddr);
 
 	// Launch.
@@ -110,7 +137,8 @@ int ianos_loader(ianos_lib_t *lib, char *path)
 
 error:
 	free((void *)ctx.eaddr);
-	free(lib->buf);
+	free(raw);
+	lib->buf = NULL;
 
 	return 1;
 }
@@ -118,6 +146,7 @@ error:
 uintptr_t ianos_static_module(char *path, void *private)
 {
 	el_ctx ctx;
+	void *raw = NULL;
 	Elf_Addr buf = 0;
 	Elf_Addr epaddr = 0;
 
@@ -133,7 +162,7 @@ uintptr_t ianos_static_module(char *path, void *private)
 		goto error;
 
 	// Set our relocated library's buffer.
-	buf = (Elf_Addr)malloc(ctx.memsz); // Aligned to 0x10 by default.
+	buf = (Elf_Addr)_ianos_alloc_image(&ctx, &raw);
 	if (!buf)
 		goto error;
 
@@ -145,6 +174,7 @@ uintptr_t ianos_static_module(char *path, void *private)
 	if (el_relocate(&ctx))
 		goto error;
 
+	_ianos_sync_code((void *)buf, ctx.memsz);
 	free((void *)ctx.eaddr);
 
 	// Launch.
@@ -156,7 +186,7 @@ uintptr_t ianos_static_module(char *path, void *private)
 
 error:
 	free((void *)ctx.eaddr);
-	free((void *)buf);
+	free(raw);
 
 	return 0;
 }

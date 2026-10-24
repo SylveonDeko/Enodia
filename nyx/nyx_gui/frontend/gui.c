@@ -29,6 +29,10 @@
 #include "../gfx/logos-gui.h"
 
 #include "../config.h"
+#include <soc/nyx64.h>
+#ifdef __aarch64__
+#include <arch64.h>
+#endif
 #include <usb/usb_hekate.h>
 #include <libs/fatfs/ff.h>
 
@@ -67,7 +71,10 @@ typedef struct _jc_lv_driver_t
 	lv_indev_t *indev_jc;
 	lv_indev_t *indev_touch;
 // LV_INDEV_READ_PERIOD * JC_CAL_MAX_STEPS = 264 ms.
-#define JC_CAL_MAX_STEPS 8
+#define JC_CAL_MAX_STEPS (264 / LV_INDEV_READ_PERIOD)
+
+// Cursor speed is per input read, so keep it constant per second.
+#define JC_CURSOR_DIV    (30 * 33 / LV_INDEV_READ_PERIOD)
 	u32 calibration_step;
 	u16 cx_max;
 	u16 cx_min;
@@ -513,16 +520,16 @@ console:
 		if (jc_pad->lstick_x <= jc_drv_ctx.cx_max && jc_pad->lstick_x >= jc_drv_ctx.cx_min)
 			jc_drv_ctx.pos_x += 0;
 		else if (jc_pad->lstick_x > jc_drv_ctx.cx_max)
-			jc_drv_ctx.pos_x += ((jc_pad->lstick_x - jc_drv_ctx.cx_max) / 30);
+			jc_drv_ctx.pos_x += ((jc_pad->lstick_x - jc_drv_ctx.cx_max) / JC_CURSOR_DIV);
 		else
-			jc_drv_ctx.pos_x -= ((jc_drv_ctx.cx_min - jc_pad->lstick_x) / 30);
+			jc_drv_ctx.pos_x -= ((jc_drv_ctx.cx_min - jc_pad->lstick_x) / JC_CURSOR_DIV);
 
 		// Left stick Y.
 		if (jc_pad->lstick_y <= jc_drv_ctx.cy_max && jc_pad->lstick_y >= jc_drv_ctx.cy_min)
 			jc_drv_ctx.pos_y += 0;
 		else if (jc_pad->lstick_y > jc_drv_ctx.cy_max)
 		{
-			s16 val = (jc_pad->lstick_y - jc_drv_ctx.cy_max) / 30;
+			s16 val = (jc_pad->lstick_y - jc_drv_ctx.cy_max) / JC_CURSOR_DIV;
 			// Hoag has inverted Y axis.
 			if (jc_pad->sio_mode)
 				val *= -1;
@@ -530,7 +537,7 @@ console:
 		}
 		else
 		{
-			s16 val = (jc_drv_ctx.cy_min - jc_pad->lstick_y) / 30;
+			s16 val = (jc_drv_ctx.cy_min - jc_pad->lstick_y) / JC_CURSOR_DIV;
 			// Hoag has inverted Y axis.
 			if (jc_pad->sio_mode)
 				val *= -1;
@@ -543,16 +550,16 @@ console:
 		if (jc_pad->rstick_x <= jc_drv_ctx.cx_max && jc_pad->rstick_x >= jc_drv_ctx.cx_min)
 			jc_drv_ctx.pos_x += 0;
 		else if (jc_pad->rstick_x > jc_drv_ctx.cx_max)
-			jc_drv_ctx.pos_x += ((jc_pad->rstick_x - jc_drv_ctx.cx_max) / 30);
+			jc_drv_ctx.pos_x += ((jc_pad->rstick_x - jc_drv_ctx.cx_max) / JC_CURSOR_DIV);
 		else
-			jc_drv_ctx.pos_x -= ((jc_drv_ctx.cx_min - jc_pad->rstick_x) / 30);
+			jc_drv_ctx.pos_x -= ((jc_drv_ctx.cx_min - jc_pad->rstick_x) / JC_CURSOR_DIV);
 
 		// Right stick Y.
 		if (jc_pad->rstick_y <= jc_drv_ctx.cy_max && jc_pad->rstick_y >= jc_drv_ctx.cy_min)
 			jc_drv_ctx.pos_y += 0;
 		else if (jc_pad->rstick_y > jc_drv_ctx.cy_max)
 		{
-			s16 val = (jc_pad->rstick_y - jc_drv_ctx.cy_max) / 30;
+			s16 val = (jc_pad->rstick_y - jc_drv_ctx.cy_max) / JC_CURSOR_DIV;
 			// Hoag has inverted Y axis.
 			if (jc_pad->sio_mode)
 				val *= -1;
@@ -560,7 +567,7 @@ console:
 		}
 		else
 		{
-			s16 val = (jc_drv_ctx.cy_min - jc_pad->rstick_y) / 30;
+			s16 val = (jc_drv_ctx.cy_min - jc_pad->rstick_y) / JC_CURSOR_DIV;
 			// Hoag has inverted Y axis.
 			if (jc_pad->sio_mode)
 				val *= -1;
@@ -910,15 +917,15 @@ static void _launch_hos(u8 autoboot, u8 autoboot_list)
 	b_cfg->autoboot = autoboot;
 	b_cfg->autoboot_list = autoboot_list;
 
-	void (*main_ptr)() = (void *)nyx_str->hekate;
 
 	sd_end();
 
 	nyx_usb_ctrl_stop();
 	hw_deinit(false);
 
-	(*main_ptr)();
+	nyx_chainload((void *)nyx_str->hekate);
 }
+
 
 void reload_nyx(lv_obj_t *obj, bool force)
 {
@@ -946,14 +953,12 @@ void reload_nyx(lv_obj_t *obj, bool force)
 	b_cfg->autoboot_list = 0;
 	b_cfg->extra_cfg = 0;
 
-	void (*main_ptr)() = (void *)nyx_str->hekate;
-
 	sd_end();
 
 	nyx_usb_ctrl_stop();
 	hw_deinit(false);
 
-	(*main_ptr)();
+	nyx_chainload((void *)nyx_str->hekate);
 }
 
 static lv_res_t reload_action(lv_obj_t *btns, const char *txt)
@@ -2491,6 +2496,9 @@ static void _nyx_main_menu(lv_theme_t * th)
 	// Option save button.
 	lv_tabview_set_tab_load_action(tv, _show_hide_save_button);
 
+#ifdef __aarch64__
+	arch_idle_init();
+#endif
 	nyx_usb_ctrl_start();
 
 	// Check if Nyx was launched with a function set.
@@ -2578,8 +2586,15 @@ void nyx_load_and_run()
 		// Minerva not supported on T210B01 yet. Slight power saving via spinlock.
 		while (true)
 		{
+#ifdef __aarch64__
+			arch_cpu_boost(true);
+			lv_task_handler();
+			arch_cpu_boost(false);
+			usleep(1000);
+#else
 			lv_task_handler();
 			usleep(400);
+#endif
 		}
 	}
 	else
@@ -2589,13 +2604,33 @@ void nyx_load_and_run()
 		{
 			minerva_change_freq(FREQ_1600);  // Takes 295 us.
 
+#ifdef __aarch64__
+			arch_cpu_boost(true);
 			lv_task_handler();
+			arch_cpu_boost(false);
+#else
+			lv_task_handler();
+#endif
 
 			minerva_change_freq(FREQ_800);   // Takes 80 us.
+#ifdef __aarch64__
+			usleep(1000);
+#else
 			usleep(125); // Min 20us.
+#endif
 		}
 	}
 }
+
+void nyx_chainload(void *entry)
+{
+#ifdef __aarch64__
+	nyx64_jump((u32)(uptr)entry);
+#else
+	((void (*)())entry)();
+#endif
+}
+
 void nyx_reboot(bool ofw)
 {
 	if (ofw)

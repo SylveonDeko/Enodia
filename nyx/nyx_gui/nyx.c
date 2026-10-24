@@ -31,12 +31,20 @@
 #include "frontend/fe_emmc_tools.h"
 #include "frontend/gui.h"
 #include "frontend/gui_tools.h"
+#include <soc/nyx64.h>
+#ifdef __aarch64__
+#include <arch64.h>
+#endif
 
 nyx_config n_cfg;
 hekate_config h_cfg;
 
 const volatile ipl_ver_meta_t __attribute__((section ("._ipl_version"))) ipl_ver = {
+#ifdef __aarch64__
+	.magic = NYX64_MAGIC,
+#else
 	.magic = NYX_MAGIC,
+#endif
 	.version = (NYX_VER_MJ + '0') | ((NYX_VER_MN + '0') << 8) | ((NYX_VER_HF + '0') << 16) | ((NYX_VER_RL) << 24),
 };
 
@@ -156,8 +164,7 @@ lv_res_t launch_payload(lv_obj_t *list)
 	hw_deinit(false);
 
 	// Launch our payload.
-	void (*payload_ptr)() = (void *)EXT_PAYLOAD_ADDR;
-	(*payload_ptr)();
+	nyx_chainload((void *)EXT_PAYLOAD_ADDR);
 
 out:
 	sd_unmount();
@@ -500,7 +507,11 @@ void nyx_init_load_res()
 void ipl_main()
 {
 	// Set heap address.
+#ifdef __aarch64__
+	heap_init((void *)NYX64_HEAP_START);
+#else
 	heap_init((void *)IPL_HEAP_START);
+#endif
 
 	b_cfg = (boot_cfg_t *)(nyx_str->hekate + 0x94);
 

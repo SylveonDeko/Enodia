@@ -30,6 +30,7 @@
 #include "l4t/l4t.h"
 #include <ianos/ianos.h>
 #include <libs/compr/blz.h>
+#include <soc/nyx64.h>
 #include <libs/fatfs/ff.h>
 #include "storage/emummc.h"
 
@@ -576,11 +577,117 @@ out:
 	btn_wait();
 }
 
-#define NYX_VER_OFF 0x9C
+#ifndef NYX_PATH
+#define NYX_PATH "bootloader/sys/nyx.bin"
+#endif
+
+#define NYX_MAGIC_OFF 0x98
+#define NYX_VER_OFF   0x9C
+
+
+static void _nyx64_park()
+{
+	u32 timeout = get_tmr_ms() + 100;
+	while (!nyx64_mbox->parked && get_tmr_ms() < timeout)
+		;
+	ccplex_powergate_cpu0();
+}
+
+
+static void _nyx64_console()
+{
+	u32 *fb = display_init_window_a_pitch();
+	gfx_init_ctxt(fb, 720, 1280, 720);
+	gfx_con_init();
+	gfx_clear_grey(0);
+	gfx_con_setpos(0, 0);
+}
+
+static void _nyx64_run(u8 *nyx, u32 size)
+{
+	memset((void *)nyx64_mbox, 0, sizeof(nyx64_mbox_t));
+
+	memcpy((void *)NYX_LOAD_ADDR, nyx, size);
+	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+
+	// Reset SOC_THERM throttling to defaults.
+	clock_enable_soc_therm();
+
+	ccplex_boot_cpu0_ex(NYX_LOAD_ADDR, false, CCLK_BURST_POLICY_PLLX);
+
+	u32 timeout = get_tmr_ms() + 3000;
+	while (nyx64_mbox->magic != NYX64_MBOX_MAGIC)
+	{
+		if (get_tmr_ms() > timeout)
+		{
+			ccplex_powergate_cpu0();
+			gfx_con_setpos(0, 0);
+			EPRINTF("Nyx did not start on CCPLEX!\n");
+			btn_wait();
+			return;
+		}
+	}
+
+	u32 ack  = 0;
+	u32 last = get_tmr_ms();
+	while (true)
+	{
+		u32 seq = nyx64_mbox->seq;
+		if (seq != ack)
+		{
+			u32 cmd = nyx64_mbox->cmd;
+			u32 arg = nyx64_mbox->arg;
+			ack = seq;
+
+			if (cmd == NYX64_CMD_MINERVA_FREQ)
+				minerva_change_freq(arg);
+
+			nyx64_mbox->ack = ack;
+
+			if (cmd == NYX64_CMD_JUMP)
+			{
+				_nyx64_console();
+				_nyx64_park();
+				hw_config_arbiter(true);
+				bpmp_mmu_disable();
+
+				void (*entry)() = (void *)arg;
+				(*entry)();
+			}
+
+			if (cmd == NYX64_CMD_EXCEPTION)
+			{
+				_nyx64_park();
+				_nyx64_console();
+				u32 *regs = (u32 *)EXCP_REGS_ADDR;
+				gfx_printf("nyx64: exception %08X esr %08X far %08X elr %08X\n", *(u32 *)(EXCP_STORAGE_ADDR + 8), regs[1], regs[2], regs[5]);
+				if (nyx64_mbox->sym[0])
+					gfx_printf("nyx64: in %s\n", (char *)nyx64_mbox->sym);
+				gfx_printf("Press any key to return to hekate.\n");
+				btn_wait();
+				bpmp_mmu_disable();
+
+				void (*entry)() = (void *)nyx_str->hekate;
+				(*entry)();
+			}
+		}
+
+		bpmp_usleep(50);
+
+		if (get_tmr_ms() - last >= EMC_PERIODIC_TRAIN_MS)
+		{
+			minerva_periodic_training();
+			last = get_tmr_ms();
+		}
+	}
+}
+
+
 
 static void _nyx_load_run()
 {
-	u8 *nyx = sd_file_read("bootloader/sys/nyx.bin", NULL);
+	u32 nyx_size;
+	u8 *nyx = sd_file_read(NYX_PATH, &nyx_size);
 	if (!nyx)
 		return;
 
@@ -643,11 +750,18 @@ static void _nyx_load_run()
 	// Do one last training.
 	minerva_periodic_training();
 
-	bpmp_mmu_disable();
 	bpmp_clk_rate_set(BPMP_CLK_NORMAL);
 
 	// Some cards (Sandisk U1), do not like a fast power cycle.
 	sdmmc_storage_init_wait_sd();
+
+	if (*(u32 *)(nyx + NYX_MAGIC_OFF) == NYX64_MAGIC)
+	{
+		_nyx64_run(nyx, nyx_size);
+		return;
+	}
+
+	bpmp_mmu_disable();
 
 	void (*nyx_ptr)() = (void *)nyx;
 	(*nyx_ptr)();
@@ -1437,6 +1551,7 @@ void ipl_main()
 	// Override DRAM ID if needed.
 	if (ipl_ver.rcfg.rsvd_flags & RSVD_FLAG_DRAM_8GB)
 		fuse_force_8gb_dramid();
+
 
 	// Do initial HW configuration. This is compatible with consecutive reruns without a reset.
 	hw_init();

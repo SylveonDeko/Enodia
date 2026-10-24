@@ -130,6 +130,9 @@ static clk_rst_t _clock_sor0 = {
 static clk_rst_t _clock_sor1 = {
 	RST_DEV_X_SET, CLK_ENB_X_SET, CLK_RST_CONTROLLER_CLK_SOURCE_SOR1,        CLK_X_SOR1,        0, CLK_SRC_DIV(2)   // 204 MHz.
 };
+static clk_rst_t _clock_soc_therm = {
+	RST_DEV_U_SET, CLK_ENB_U_SET, CLK_RST_CONTROLLER_CLK_SOURCE_SOC_THERM,   CLK_U_SOC_THERM,   2, CLK_SRC_DIV(8)   // 51 MHz.
+};
 static clk_rst_t _clock_kfuse = {
 	RST_DEV_H_SET, CLK_ENB_H_SET, CLK_NO_SOURCE,                             CLK_H_KFUSE,       0, 0
 };
@@ -359,6 +362,11 @@ void clock_enable_sor1()
 void clock_disable_sor1()
 {
 	clock_disable(&_clock_sor1);
+}
+
+void clock_enable_soc_therm()
+{
+	clock_enable(&_clock_soc_therm);
 }
 
 void clock_enable_kfuse()

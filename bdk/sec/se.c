@@ -498,6 +498,7 @@ int se_aes_crypt_xts(u32 tweak_ks, u32 crypt_ks, int enc, u64 sec, void *dst, vo
 	return 0;
 }
 
+#ifndef __aarch64__
 static void _se_sha_hash_256_get_hash(void *hash)
 {
 	// Copy output hash.
@@ -596,6 +597,7 @@ int se_sha_hash_256_finalize(void *hash)
 
 	return res;
 }
+#endif
 
 int se_rng_pseudo(void *dst, u32 size)
 {

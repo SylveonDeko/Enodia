@@ -365,6 +365,15 @@ int hos_keygen(pkg1_eks_t *eks, u32 mkey, tsec_ctxt_t *tsec_ctxt)
 	if (mkey <= HOS_MKEY_VER_620 || !h_cfg.eks || (h_cfg.eks->enabled != HOS_EKS_TSEC_VER))
 		use_tsec = true;
 
+#ifdef __aarch64__
+	// TSEC keygen powers down the CCPLEX rails this build runs on.
+	if (use_tsec)
+	{
+		EPRINTF("\nTSEC keygen is unavailable while Nyx runs on CCPLEX.");
+		return 1;
+	}
+#endif
+
 	if (mkey <= HOS_MKEY_VER_600)
 	{
 		tsec_ctxt->size = 0xF00;

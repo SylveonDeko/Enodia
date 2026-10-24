@@ -115,6 +115,32 @@ static lv_res_t _battery_dump_window_action(lv_obj_t * btn)
 	return LV_RES_OK;
 }
 
+static void _mmio_read(u32 *dst, u32 addr, u32 words)
+{
+	for (u32 i = 0; i < words; i++)
+		dst[i] = *(vu32 *)(uptr)(addr + i * sizeof(u32));
+}
+
+static void _mmio_write(u32 addr, const u32 *src, u32 words)
+{
+	for (u32 i = 0; i < words; i++)
+		*(vu32 *)(uptr)(addr + i * sizeof(u32)) = src ? src[i] : 0;
+}
+
+// Registers and ROM must be read with 32-bit accesses, so stage them in RAM first.
+static int _save_mmio_to_file(u32 addr, u32 size, const char *path)
+{
+	u32 *buf = malloc(size);
+	if (!buf)
+		return 1;
+
+	_mmio_read(buf, addr, size / sizeof(u32));
+	int res = sd_save_to_file(buf, size, path);
+	free(buf);
+
+	return res;
+}
+
 static lv_res_t _bootrom_dump_window_action(lv_obj_t * btn)
 {
 	static const u32 BOOTROM_SIZE = 0x18000;
@@ -135,20 +161,20 @@ static lv_res_t _bootrom_dump_window_action(lv_obj_t * btn)
 			error = 255;
 
 		emmcsn_path_impl(path, "/dumps", "bootrom_patched.bin", NULL);
-		int res = sd_save_to_file((u8 *)IROM_BASE, BOOTROM_SIZE, path);
+		int res = _save_mmio_to_file(IROM_BASE, BOOTROM_SIZE, path);
 		if (!error)
 			error = res;
 
 		u32 ipatch_cam[IPATCH_CAM_ENTRIES + 1];
-		memcpy(ipatch_cam, (void *)IPATCH_BASE, sizeof(ipatch_cam));
-		memset((void*)IPATCH_BASE, 0, sizeof(ipatch_cam)); // Zeroing valid entries is enough but zero everything.
+		_mmio_read(ipatch_cam, IPATCH_BASE, ARRAY_SIZE(ipatch_cam));
+		_mmio_write(IPATCH_BASE, NULL, ARRAY_SIZE(ipatch_cam)); // Zeroing valid entries is enough but zero everything.
 
 		emmcsn_path_impl(path, "/dumps", "bootrom_unpatched.bin", NULL);
-		res = sd_save_to_file((u8 *)IROM_BASE, BOOTROM_SIZE, path);
+		res = _save_mmio_to_file(IROM_BASE, BOOTROM_SIZE, path);
 		if (!error)
 			error = res;
 
-		memcpy((void*)IPATCH_BASE, ipatch_cam, sizeof(ipatch_cam));
+		_mmio_write(IPATCH_BASE, ipatch_cam, ARRAY_SIZE(ipatch_cam));
 
 		sd_unmount();
 	}
@@ -157,6 +183,7 @@ static lv_res_t _bootrom_dump_window_action(lv_obj_t * btn)
 	return LV_RES_OK;
 }
 
+#ifndef __aarch64__
 static u8 _ccplex_set_fuse_rd_tz[] = {
 	0xC1, 0x00, 0x00, 0x18, // 0x00: LDR  W1, =APB_MISC_PP_FUSE_READ_TZ
 	0xE0, 0x03, 0x80, 0xD2, // 0x04: MOV  X0, #0x1F
@@ -177,6 +204,15 @@ static void _unlock_reserved_odm_fuses(bool lock)
 	msleep(100);
 	ccplex_powergate_cpu0();
 }
+#else
+#define APB_MISC_PP_FUSE_READ_TZ 0xA4
+
+static void _unlock_reserved_odm_fuses(bool lock)
+{
+	// Already running on CCPLEX EL3, so set the register directly.
+	APB_MISC(APB_MISC_PP_FUSE_READ_TZ) = lock ? 0x1F : 0;
+}
+#endif
 
 static lv_res_t _fuse_dump_window_action(lv_obj_t * btn)
 {
@@ -187,7 +223,7 @@ static lv_res_t _fuse_dump_window_action(lv_obj_t * btn)
 		if (!h_cfg.t210b01)
 		{
 			emmcsn_path_impl(path, "/dumps", "fuse_cached_t210.bin", NULL);
-			error = sd_save_to_file((u8 *)0x7000F900, 0x300, path);
+			error = _save_mmio_to_file(0x7000F900, 0x300, path);
 			emmcsn_path_impl(path, "/dumps", "fuse_array_raw_t210.bin", NULL);
 		}
 		else
@@ -196,10 +232,10 @@ static lv_res_t _fuse_dump_window_action(lv_obj_t * btn)
 			_unlock_reserved_odm_fuses(false);
 
 			emmcsn_path_impl(path, "/dumps", "fuse_cached_t210b01_x898.bin", NULL);
-			error = sd_save_to_file((u8 *)0x7000F898, 0x68, path);
+			error = _save_mmio_to_file(0x7000F898, 0x68, path);
 			emmcsn_path_impl(path, "/dumps", "fuse_cached_t210b01_x900.bin", NULL);
 			if (!error)
-				error = sd_save_to_file((u8 *)0x7000F900, 0x300, path);
+				error = _save_mmio_to_file(0x7000F900, 0x300, path);
 			emmcsn_path_impl(path, "/dumps", "fuse_array_raw_t210b01.bin", NULL);
 		}
 
@@ -2351,7 +2387,7 @@ static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
 		emmc_errors[EMMC_ERROR_RW_FAIL]   ||
 		emmc_errors[EMMC_ERROR_RW_RETRY])
 	{
-out_error:
+out_error:;
 		lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
 		lv_obj_set_style(dark_bg, &mbox_darken);
 		lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);

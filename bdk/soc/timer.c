@@ -20,6 +20,9 @@
 #include <soc/bpmp.h>
 #include <soc/irq.h>
 #include <soc/timer.h>
+#ifdef __aarch64__
+#include <arch64.h>
+#endif
 #include <soc/t210.h>
 #include <utils/types.h>
 
@@ -30,15 +33,23 @@
 
 u32 get_tmr_s()
 {
+#ifdef __aarch64__
+	return arch_timer_ms() / 1000;
+#else
 	(void)RTC(APBDEV_RTC_MILLI_SECONDS);
-	return (u32)RTC(APBDEV_RTC_SECONDS);
+	return RTC(APBDEV_RTC_SECONDS);
+#endif
 }
 
 u32 get_tmr_ms()
 {
+#ifdef __aarch64__
+	return arch_timer_ms();
+#else
 	// The registers must be read with the following order:
 	// RTC_MILLI_SECONDS (0x10) -> RTC_SHADOW_SECONDS (0xC)
-	return (u32)(RTC(APBDEV_RTC_MILLI_SECONDS) + (RTC(APBDEV_RTC_SHADOW_SECONDS) * 1000));
+	return RTC(APBDEV_RTC_MILLI_SECONDS) + RTC(APBDEV_RTC_SHADOW_SECONDS) * 1000;
+#endif
 }
 
 u32 get_tmr_us()
@@ -48,10 +59,14 @@ u32 get_tmr_us()
 
 void msleep(u32 ms)
 {
+#ifdef __aarch64__
+	if (arch_idle_us(ms * 1000))
+		return;
+#endif
 #ifdef USE_RTC_TIMER
-	u32 start = (u32)RTC(APBDEV_RTC_MILLI_SECONDS) + (RTC(APBDEV_RTC_SHADOW_SECONDS) * 1000);
+	u32 start = get_tmr_ms();
 	// Casting to u32 is important!
-	while (((u32)(RTC(APBDEV_RTC_MILLI_SECONDS) + (RTC(APBDEV_RTC_SHADOW_SECONDS) * 1000)) - start) <= ms)
+	while ((get_tmr_ms() - start) <= ms)
 		;
 #else
 	bpmp_msleep(ms);
@@ -60,6 +75,10 @@ void msleep(u32 ms)
 
 void usleep(u32 us)
 {
+#ifdef __aarch64__
+	if (us >= 100 && arch_idle_us(us))
+		return;
+#endif
 #ifdef USE_RTC_TIMER
 	u32 start = TMR(TIMERUS_CNTR_1US);
 
@@ -74,6 +93,7 @@ void usleep(u32 us)
 #endif
 }
 
+#ifndef __aarch64__
 // Instruction wait loop. Each loop is 3 cycles (SUBS+BGT). Usage: isleep(ILOOP(instr)). Base 408MHz: 7.35ns.
 void __attribute__((target("arm"))) isleep(u32 is)
 {
@@ -88,6 +108,7 @@ void timer_usleep(u32 us)
 
 	TMR(TIMER_TMR8_TMR_PCR) = TIMER_INTR_CLR;
 }
+#endif
 
 void watchdog_start(u32 us, u32 mode)
 {

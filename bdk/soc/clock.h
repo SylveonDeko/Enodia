@@ -158,6 +158,7 @@
 #define CLK_RST_CONTROLLER_CLK_SOURCE_XUSB_CORE_DEV 0x60C
 #define CLK_RST_CONTROLLER_CLK_SOURCE_XUSB_SS 0x610
 #define CLK_RST_CONTROLLER_CLK_SOURCE_DSIA_LP 0x620
+#define CLK_RST_CONTROLLER_CLK_SOURCE_SOC_THERM 0x644
 #define CLK_RST_CONTROLLER_CLK_SOURCE_I2C6 0x65C
 #define CLK_RST_CONTROLLER_CLK_SOURCE_EMC_DLL 0x664
 #define CLK_RST_CONTROLLER_CLK_SOURCE_UART_FST_MIPI_CAL 0x66C
@@ -242,7 +243,7 @@
 #define UPHY_MGMT_CLK_ENABLE   BIT(8)
 
 /*! Clock source */
-#define CLK_SRC_DIV(d)     ((d) ? ((u32)(((d) - 1) * 2)) : 0)
+#define CLK_SRC_DIV(d)     ((d) != 0 ? ((u32)(((d) - 1) * 2)) : 0)
 #define CLK_I2C_SRC_DIV(d) ((d) ? ((u32)(((d) - 1))) : 0)
 
 /*! PTO_CLK_CNT */
@@ -757,6 +758,7 @@ void clock_enable_sor0();
 void clock_disable_sor0();
 void clock_enable_sor1();
 void clock_disable_sor1();
+void clock_enable_soc_therm();
 void clock_enable_kfuse();
 void clock_disable_kfuse();
 void clock_enable_cl_dvfs();

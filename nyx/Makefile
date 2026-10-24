@@ -10,10 +10,13 @@ include ./../Versions.inc
 
 TARGET := nyx
 BUILDDIR := ./../build/$(TARGET)
+ifdef A64
+BUILDDIR := ./../build/nyx64
+endif
 OUTPUTDIR := ./../output
 SOURCEDIR = nyx_gui
 BDKDIR := bdk
-BDKINC := -I../$(BDKDIR)
+BDKINC := -I../$(BDKDIR) -I$(BUILDDIR)
 VPATH = $(dir $(wildcard ./$(SOURCEDIR)/)) $(dir $(wildcard ./$(SOURCEDIR)/*/)) $(dir $(wildcard ./$(SOURCEDIR)/*/*/))
 VPATH += $(dir $(wildcard ./$(SOURCEDIR)/*/*/*/)) $(dir $(wildcard ./$(SOURCEDIR)/*/*/*/*/))
 VPATH += $(dir $(wildcard ../$(BDKDIR)/)) $(dir $(wildcard ../$(BDKDIR)/*/)) $(dir $(wildcard ../$(BDKDIR)/*/*/)) $(dir $(wildcard ../$(BDKDIR)/*/*/*/))
@@ -90,6 +93,25 @@ ARCH := -march=armv4t -mtune=arm7tdmi -mthumb-interwork $(WARNINGS)
 CFLAGS = $(ARCH) -O2 -g -gdwarf-4 -nostdlib -ffunction-sections -fdata-sections -fomit-frame-pointer -std=gnu11 $(CUSTOMDEFINES)
 LDFLAGS = $(ARCH) -nostartfiles -lgcc -Wl,--nmagic,--gc-sections -Xlinker --defsym=NYX_LOAD_ADDR=$(NYX_LOAD_ADDR)
 
+ifdef A64
+CC      := clang
+OBJCOPY := llvm-objcopy
+TOOLCHAIN_CFLAGS :=
+OUTPUTBIN := nyx64.bin
+LINK_LD   := arch64/link.ld
+VPATH += ./arch64/
+OBJS := $(filter-out %/start.o %/exception_handlers.o %/bpmp.o %/irq.o %/minerva.o %/tsec.o %/smmu.o %/elfreloc_arm.o, $(OBJS))
+OBJS += $(BUILDDIR)/elfreloc_aarch64.o $(BUILDDIR)/start64.o $(BUILDDIR)/arch.o $(BUILDDIR)/libc.o $(BUILDDIR)/sha256_ce.o
+ARCH := --target=aarch64-none-elf -march=armv8-a+crypto -Wall -Wsign-compare -Wtype-limits -Wno-array-bounds -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast -Wno-unused-function
+CFLAGS = $(ARCH) -O2 -g -ffreestanding -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fomit-frame-pointer -std=gnu11 -isystem arch64/include $(CUSTOMDEFINES)
+LDFLAGS = --target=aarch64-none-elf -nostdlib -fuse-ld=lld -Wl,--gc-sections -Wl,--defsym=NYX_LOAD_ADDR=$(NYX_LOAD_ADDR)
+$(BUILDDIR)/libc.o: CFLAGS += -fno-builtin
+$(BUILDDIR)/arch.o: CFLAGS += -mgeneral-regs-only
+else
+OUTPUTBIN := $(TARGET).bin
+LINK_LD   := $(SOURCEDIR)/link.ld
+endif
+
 ifndef NYXECHO
 T := $(shell $(MAKE) $(BUILDDIR)/$(TARGET).elf --no-print-directory -nrRf $(firstword $(MAKEFILE_LIST)) NYXECHO="NYXOBJ" | grep -c "NYXOBJ")
 
@@ -102,10 +124,10 @@ endif
 
 .PHONY: all clean
 
-all: $(TARGET).bin
+all: $(OUTPUTBIN)
 	@echo "--------------------------------------"
 	@echo -n "Nyx size: "
-	$(eval BIN_SIZE = $(shell wc -c < $(OUTPUTDIR)/$(TARGET).bin))
+	$(eval BIN_SIZE = $(shell wc -c < $(OUTPUTDIR)/$(OUTPUTBIN)))
 	@echo $(BIN_SIZE)" Bytes"
 	@echo "--------------------------------------"
 
@@ -114,12 +136,18 @@ clean:
 	@rm -rf $(BUILDDIR)
 	@rm -rf $(OUTPUTDIR)
 
-$(TARGET).bin: $(BUILDDIR)/$(TARGET).elf
+$(OUTPUTBIN): $(BUILDDIR)/$(TARGET).elf
 	@$(OBJCOPY) -S -O binary $< $(OUTPUTDIR)/$@
+ifdef A64
+	@truncate -s $$(( 0x$$(llvm-nm $< | awk '$$3 == "__bss_end" {print $$1}') - $(NYX_LOAD_ADDR) )) $(OUTPUTDIR)/$@
+	@printf 'NSYM' >> $(OUTPUTDIR)/$@
+	@llvm-nm -n --defined-only $< | awk '$$2 ~ /^[tT]$$/ {print substr($$1, 9), $$3}' >> $(OUTPUTDIR)/$@
+	@printf '\0' >> $(OUTPUTDIR)/$@
+endif
 
 $(BUILDDIR)/$(TARGET).elf: $(OBJS) $(TRACK_LDFLAGS)
 	@echo -ne "\r[100%] Linking $(TARGET).elf\033[K"
-	@$(CC) $(LDFLAGS) -T $(SOURCEDIR)/link.ld $(OBJS) -o $@
+	@$(CC) $(LDFLAGS) -T $(LINK_LD) $(OBJS) -o $@
 	@printf "\n$(TARGET) was built with the following flags:\nCFLAGS:  $(CFLAGS)\nLDFLAGS: $(LDFLAGS)\n"
 
 $(BUILDDIR)/%.o: %.c $(TRACK_CFLAGS) | $(BUILDDIR)

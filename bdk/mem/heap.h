@@ -26,7 +26,11 @@ typedef struct _hnode
 	u32 size;
 	struct _hnode *prev;
 	struct _hnode *next;
+#ifdef __aarch64__
+	u32 align[2]; // Align to arch cache line size.
+#else
 	u32 align[4]; // Align to arch cache line size.
+#endif
 } hnode_t;
 
 typedef struct _heap

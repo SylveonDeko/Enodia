@@ -65,6 +65,11 @@ static void _ccplex_disable_power()
 
 void ccplex_boot_cpu0(u32 entry, bool lock)
 {
+	ccplex_boot_cpu0_ex(entry, lock, CCLK_BURST_POLICY_PLLX);
+}
+
+void ccplex_boot_cpu0_ex(u32 entry, bool lock, u32 cclk_policy)
+{
 	// Set ACTIVE_CLUSER to FAST.
 	FLOW_CTLR(FLOW_CTLR_BPMP_CLUSTER_CONTROL) &= ~CLUSTER_CTRL_ACTIVE_SLOW;
 
@@ -80,7 +85,7 @@ void ccplex_boot_cpu0(u32 entry, bool lock)
 	CLOCK(CLK_RST_CONTROLLER_CLK_ENB_V_SET)      = BIT(CLK_V_MSELECT);
 
 	// Configure initial CPU clock frequency and enable clock.
-	CLOCK(CLK_RST_CONTROLLER_CCLK_BURST_POLICY)  = 0x20008888; // PLLX_OUT0_LJ.
+	CLOCK(CLK_RST_CONTROLLER_CCLK_BURST_POLICY)  = cclk_policy;
 	CLOCK(CLK_RST_CONTROLLER_SUPER_CCLK_DIVIDER) = BIT(31);    // SUPER_CDIV_ENB.
 	CLOCK(CLK_RST_CONTROLLER_CLK_ENB_V_SET)      = BIT(CLK_V_CPUG);
 

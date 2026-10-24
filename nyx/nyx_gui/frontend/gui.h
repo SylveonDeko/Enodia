@@ -90,6 +90,7 @@ void nyx_load_and_run();
 void nyx_launch_hos(u8 idx, u8 more_cfg);
 //! Reboot to hekate, or OFW with fuses bypassed.
 void nyx_reboot(bool ofw);
+void nyx_chainload(void *entry);
 //! Status bar text for USB control: 0 hidden, 1 enabled, 2 connected to a host.
 void nyx_status_bar_usb(u32 state);
 

@@ -470,6 +470,9 @@ void hw_init()
 
 void hw_deinit(bool keep_display)
 {
+#ifdef __aarch64__
+	keep_display = true;
+#endif
 	// Seamless display or display power off.
 	if (!keep_display)
 	{
@@ -499,8 +502,10 @@ void hw_deinit(bool keep_display)
 	// Flush/disable MMU cache.
 	bpmp_mmu_disable();
 
+#ifndef __aarch64__
 	// Reset arbiter.
 	hw_config_arbiter(true);
+#endif
 
 	// Re-enable clocks to Audio Processing Engine as a workaround to rerunning mbist war.
 	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210)

@@ -19,7 +19,10 @@
 
 #include <utils/types.h>
 
+#define CCLK_BURST_POLICY_PLLX 0x20008888
+
 void ccplex_boot_cpu0(u32 entry, bool lock);
+void ccplex_boot_cpu0_ex(u32 entry, bool lock, u32 cclk_policy);
 void ccplex_powergate_cpu0();
 
 #endif

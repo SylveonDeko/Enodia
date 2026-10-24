@@ -167,10 +167,12 @@ parse_padding_dec:
 			switch (*fmt)
 			{
 			case 'c':
+			{
 				char c = va_arg(ap, u32);
 				if (c != '\0')
 					_s_putc(c);
 				break;
+			}
 
 			case 'd':
 				_s_putn(va_arg(ap, u32), 10, fill, fcnt);
@@ -256,10 +258,12 @@ parse_padding_dec:
 			switch (*fmt)
 			{
 			case 'c':
+			{
 				char c = va_arg(ap, u32);
 				if (c != '\0')
 					_s_putc(c);
 				break;
+			}
 
 			case 'd':
 				_s_putn(va_arg(ap, u32), 10, fill, fcnt);
