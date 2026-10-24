@@ -21,6 +21,7 @@
 #include "se_t210.h"
 #include <utils/types.h>
 
+void se_mem_prefetch(bool enable);
 void se_rsa_acc_ctrl(u32 rs, u32 flags);
 void se_key_acc_ctrl(u32 ks, u32 flags);
 u32  se_key_acc_ctrl_get(u32 ks);

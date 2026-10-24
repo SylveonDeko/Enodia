@@ -227,6 +227,25 @@ static void _se_aes_counter_set(const void *ctr)
 		SE(SE_CRYPTO_LINEAR_CTR_REG + sizeof(u32) * i) = data[i];
 }
 
+void se_mem_prefetch(bool enable)
+{
+	static u32 prefetch_cfg;
+	static bool prefetch_on;
+
+	if (enable == prefetch_on)
+		return;
+	prefetch_on = enable;
+
+	if (enable)
+	{
+		// Prefetch SE reads from memory. Addr boundary 64KB, Inactivity 4096 cycles.
+		prefetch_cfg = AHB_GIZMO(AHB_AHB_MEM_PREFETCH_CFG2);
+		AHB_GIZMO(AHB_AHB_MEM_PREFETCH_CFG2) = MEM_PREFETCH_ENABLE | MEM_PREFETCH_SE_MST_ID | MEM_PREFETCH_ADDR_BNDRY(12) | 0x1000;
+	}
+	else
+		AHB_GIZMO(AHB_AHB_MEM_PREFETCH_CFG2) = prefetch_cfg;
+}
+
 void se_rsa_acc_ctrl(u32 rs, u32 flags)
 {
 	if (flags & SE_RSA_KEY_TBL_DIS_KEY_ACCESS_FLAG)
