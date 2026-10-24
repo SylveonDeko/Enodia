@@ -42,6 +42,7 @@ extern volatile nyx_storage_t *nyx_str;
 extern lv_res_t launch_payload(lv_obj_t *list);
 
 static bool disp_init_done = false;
+static vic_surface_t vic_sfc;
 static bool do_auto_reload = false;
 
 lv_style_t hint_small_style;
@@ -96,7 +97,7 @@ gui_status_bar_ctx status_bar;
 
 static void _nyx_disp_init()
 {
-	vic_surface_t vic_sfc;
+
 	vic_sfc.src_buf  = NYX_FB2_ADDRESS;
 	vic_sfc.dst_buf  = NYX_FB_ADDRESS;
 	vic_sfc.width    = 1280;
@@ -318,15 +319,26 @@ exit:
 	timer = get_tmr_ms() + 2000;
 }
 
+
+static void _disp_frame_done(uint32_t time, uint32_t px)
+{
+	static u32 fb_back = NYX_FB3_ADDRESS;
+
+	if (!disp_init_done)
+		return;
+
+	// Rotate to the back framebuffer and flip at vblank.
+	vic_sfc.dst_buf = fb_back;
+	vic_set_surface(&vic_sfc);
+	vic_compose();
+	vic_wait_idle();
+	display_flip_framebuffer(WINDOW_A, (void *)fb_back);
+
+	fb_back = fb_back == NYX_FB3_ADDRESS ? NYX_FB_ADDRESS : NYX_FB3_ADDRESS;
+}
 static void _disp_fb_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const lv_color_t *color_p)
 {
-	// Draw to intermediate non-rotated framebuffer.
 	gfx_set_rect_pitch((u32 *)NYX_FB2_ADDRESS, (u32 *)color_p, 1280, x1, y1, x2, y2);
-
-	// Rotate and copy to visible framebuffer.
-	if (disp_init_done)
-		vic_compose();
-
 	// Check if display init was done. If it's the first big draw, init.
 	if (!disp_init_done && ((x2 - x1 + 1) > 600))
 	{
@@ -2534,6 +2546,7 @@ void nyx_load_and_run()
 	disp_drv.disp_flush = _disp_fb_flush;
 	usb_hekate_set_screen((void *)NYX_FB2_ADDRESS);
 	lv_disp_drv_register(&disp_drv);
+	lv_refr_set_monitor_cb(_disp_frame_done);
 
 	// Initialize Joy-Con.
 	if (!n_cfg.jc_disable)

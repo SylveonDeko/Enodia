@@ -901,6 +901,7 @@ u32 *display_init_window_d_console();
 void display_window_disable(u32 window);
 
 void display_set_framebuffer(u32 window,  void *fb);
+void display_flip_framebuffer(u32 window, void *fb);
 void display_move_framebuffer(u32 window, void *fb);
 
 void display_window_d_console_enable();

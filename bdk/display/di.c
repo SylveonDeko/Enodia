@@ -926,6 +926,15 @@ void display_set_framebuffer(u32 window, void *fb)
 	DISPLAY_A(DC_CMD_STATE_CONTROL) = GENERAL_ACT_REQ | BIT(WIN_ACT_REQ + window);
 }
 
+
+void display_flip_framebuffer(u32 window, void *fb)
+{
+	// The window update applies immediately, so do it inside vertical blanking.
+	display_enable_interrupt(DC_CMD_INT_V_BLANK_INT);
+	display_wait_interrupt(DC_CMD_INT_V_BLANK_INT);
+	display_set_framebuffer(window, fb);
+}
+
 void display_move_framebuffer(u32 window, void *fb)
 {
 	// Select window.

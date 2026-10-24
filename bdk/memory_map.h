@@ -111,7 +111,6 @@
 
 // Nyx LvGL buffers.
 #define NYX_LV_VDB_ADR   0xF1000000
-#define  NYX_FB_SZ         0x384000 // 1280 x 720 x 4.
 #define NYX_LV_MEM_ADR   0xF1400000
 #define  NYX_LV_MEM_SZ    0x6600000 // 70MB.
 
@@ -122,6 +121,7 @@
 #define  LOG_FB_SZ         0x334000 // 1280 x 656 x 4.
 #define NYX_FB_ADDRESS   0xF6200000
 #define NYX_FB2_ADDRESS  0xF6600000
+#define NYX_FB3_ADDRESS  0xF6A00000
 #define  NYX_FB_SZ         0x384000 // 1280 x 720 x 4.
 
 // USB buffers.

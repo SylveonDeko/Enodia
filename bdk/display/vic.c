@@ -529,6 +529,9 @@ void vic_set_surface(const vic_surface_t *sfc)
 
 int vic_compose()
 {
+	// Make sure the source surface reached memory.
+	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+
 	// Wait for surface cache to get ready. Otherwise VIC will hang.
 	int res = vic_wait_idle();
 
