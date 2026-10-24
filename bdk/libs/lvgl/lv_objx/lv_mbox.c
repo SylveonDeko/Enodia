@@ -134,6 +134,13 @@ lv_obj_t * lv_mbox_create(lv_obj_t * par, const lv_obj_t * copy)
         lv_obj_refresh_style(new_mbox);
     }
 
+#if USE_LV_ANIMATION && LV_MBOX_OPEN_ANIM_TIME
+    /*Fade the dimmed backdrop with the box when it has one*/
+    if(par != lv_scr_act() && par != lv_layer_top() && par != lv_layer_sys())
+        lv_obj_fade_in(par, LV_MBOX_OPEN_ANIM_TIME);
+    else
+        lv_obj_fade_in(new_mbox, LV_MBOX_OPEN_ANIM_TIME);
+#endif
 
     LV_LOG_INFO("mesasge box created");
 

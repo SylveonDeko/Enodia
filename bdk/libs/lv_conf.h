@@ -269,7 +269,11 @@
 /*Tab (dependencies: lv_page, lv_btnm)*/
 #define USE_LV_TABVIEW      1
 #  if USE_LV_TABVIEW != 0
+#ifdef __aarch64__
+#  define LV_TABVIEW_ANIM_TIME    150   /*Time of slide animation [ms] (0: no animation)*/
+#else
 #  define LV_TABVIEW_ANIM_TIME    0     /*Time of slide animation [ms] (0: no animation)*/
+#endif
 #endif
 
 /*Tileview (dependencies: lv_page) */
@@ -307,6 +311,11 @@
 #define USE_LV_MBOX     1
 #if USE_LV_MBOX != 0
 #  define LV_MBOX_CLOSE_ANIM_TIME 200     /*ms*/
+#ifdef __aarch64__
+#  define LV_MBOX_OPEN_ANIM_TIME  150     /*Fade-in of the box or its backdrop [ms] (0: no animation)*/
+#else
+#  define LV_MBOX_OPEN_ANIM_TIME  0       /*Fade-in of the box or its backdrop [ms] (0: no animation)*/
+#endif
 #endif
 
 /*Text area (dependencies: lv_label, lv_page)*/
@@ -339,7 +348,14 @@
 /*Button (dependencies: lv_cont*/
 #define USE_LV_BTN      1
 #if USE_LV_BTN != 0
+#ifdef __aarch64__
+#  define LV_BTN_INK_EFFECT   1       /*Enable button-state animations - draw a circle on click (dependencies: USE_LV_ANIMATION)*/
+#  define LV_BTN_INK_IN_TIME   120    /*Default ink spread time [ms]*/
+#  define LV_BTN_INK_WAIT_TIME 60     /*Default ink hold time [ms]*/
+#  define LV_BTN_INK_OUT_TIME  150    /*Default ink fade time [ms]*/
+#else
 #  define LV_BTN_INK_EFFECT   0       /*Enable button-state animations - draw a circle on click (dependencies: USE_LV_ANIMATION)*/
+#endif
 #endif
 
 /*Image Button (dependencies: lv_btn*/

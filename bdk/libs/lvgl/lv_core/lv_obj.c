@@ -1299,6 +1299,49 @@ void lv_obj_animate(lv_obj_t * obj, lv_anim_builtin_t type, uint16_t time, uint1
     lv_anim_create(&a);
 }
 
+/**
+ * Fade an object and its children in from transparent
+ * @param obj pointer to an object to fade in
+ * @param time duration of the fade [ms]
+ */
+void lv_obj_fade_in(lv_obj_t * obj, uint16_t time)
+{
+    lv_anim_del(obj, (void(*)(void *, int32_t))lv_obj_set_opa_scale);
+    lv_obj_set_opa_scale_enable(obj, true);
+    lv_obj_set_opa_scale(obj, LV_OPA_TRANSP);
+
+    lv_anim_t a;
+    a.var = obj;
+    a.start = LV_OPA_TRANSP;
+    a.end = LV_OPA_COVER;
+    a.fp = (void(*)(void *, int32_t))lv_obj_set_opa_scale;
+    a.path = lv_anim_path_linear;
+    a.end_cb = NULL;
+    a.act_time = 0;
+    a.time = time;
+    a.playback = 0;
+    a.playback_pause = 0;
+    a.repeat = 0;
+    a.repeat_pause = 0;
+    lv_anim_create(&a);
+}
+
+/**
+ * Complete all running fade-ins, for code that forces a refresh and then blocks
+ */
+void lv_obj_fade_finish(void)
+{
+    lv_anim_t * a = lv_ll_get_head(&LV_GC_ROOT(_lv_anim_ll));
+    while(a != NULL) {
+        lv_anim_t * next = lv_ll_get_next(&LV_GC_ROOT(_lv_anim_ll), a);
+        if(a->fp == (void(*)(void *, int32_t))lv_obj_set_opa_scale) {
+            a->fp(a->var, a->end);
+            lv_anim_del(a->var, a->fp);
+        }
+        a = next;
+    }
+}
+
 #endif
 
 /*=======================

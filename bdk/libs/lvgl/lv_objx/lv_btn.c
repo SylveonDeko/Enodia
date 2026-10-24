@@ -104,9 +104,9 @@ lv_obj_t * lv_btn_create(lv_obj_t * par, const lv_obj_t * copy)
     ext->toggle = 0;
     ext->idx = 0;
 #if USE_LV_ANIMATION && LV_BTN_INK_EFFECT
-    ext->ink_in_time = 0;
-    ext->ink_wait_time = 0;
-    ext->ink_out_time = 0;
+    ext->ink_in_time = LV_BTN_INK_IN_TIME;
+    ext->ink_wait_time = LV_BTN_INK_WAIT_TIME;
+    ext->ink_out_time = LV_BTN_INK_OUT_TIME;
 #endif
 
     lv_obj_set_signal_func(new_btn, lv_btn_signal);
@@ -615,6 +615,8 @@ static lv_res_t lv_btn_signal(lv_obj_t * btn, lv_signal_t sign, void * param)
 
             if(ext->actions[LV_BTN_ACTION_CLICK] && state != LV_BTN_STATE_INA) {
                 res = ext->actions[LV_BTN_ACTION_CLICK](btn);
+                /*The action deleted the button, its ext and the ink state are gone*/
+                if(res == LV_RES_INV) return res;
             }
         } else { /*If dragged change back the state*/
             if(ext->state == LV_BTN_STATE_PR) {

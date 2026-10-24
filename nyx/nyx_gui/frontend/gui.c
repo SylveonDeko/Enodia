@@ -670,7 +670,11 @@ void manual_system_maintenance(bool refresh)
 		}
 	}
 	if (refresh)
+	{
+		// Show the final state of anything still fading in, the caller is about to block.
+		lv_obj_fade_finish();
 		lv_refr_now();
+	}
 }
 
 lv_img_dsc_t *bmp_to_lvimg_obj(const char *path)
@@ -915,6 +919,10 @@ lv_obj_t *nyx_create_standard_window(const char *win_title, lv_action_t close_ac
 		close_btn = lv_win_add_btn(win, NULL, SYMBOL_CLOSE" Close", nyx_win_close_action);
 	else
 		close_btn = lv_win_add_btn(win, NULL, SYMBOL_CLOSE" Close", close_action);
+
+#ifdef __aarch64__
+	lv_obj_fade_in(win, LV_MBOX_OPEN_ANIM_TIME);
+#endif
 
 	return win;
 }

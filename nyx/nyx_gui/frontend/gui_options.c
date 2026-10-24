@@ -142,7 +142,7 @@ static lv_res_t _autoboot_disable_action(lv_obj_t *btn)
 
 	close_btn = NULL;
 
-	return LV_RES_OK;
+	return LV_RES_INV;
 }
 
 lv_obj_t *auto_main_list;

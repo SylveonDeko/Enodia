@@ -545,6 +545,18 @@ void lv_obj_set_free_ptr(lv_obj_t * obj, void * free_p);
  * @param cb a function to call when the animation is ready
  */
 void lv_obj_animate(lv_obj_t * obj, lv_anim_builtin_t type, uint16_t time, uint16_t delay, void (*cb) (lv_obj_t *));
+
+/**
+ * Fade an object and its children in from transparent
+ * @param obj pointer to an object to fade in
+ * @param time duration of the fade [ms]
+ */
+void lv_obj_fade_in(lv_obj_t * obj, uint16_t time);
+
+/**
+ * Complete all running fade-ins, for code that forces a refresh and then blocks
+ */
+void lv_obj_fade_finish(void);
 #endif
 
 /*=======================
