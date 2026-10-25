@@ -195,10 +195,18 @@ bool HekateDevice::screenshot(std::vector<uint8_t> &xrgb)
 {
 	error_.clear();
 	xrgb.resize((size_t)kScreenW * kScreenH * 4);
-	uint32_t len = (uint32_t)xrgb.size();
-	uint8_t cdb[10] = { SC_HEKATE_SCREEN, 0, 0, 0, 0, 0,
-		(uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
-	return dev_->command(cdb, ScsiDir::ToHost, xrgb, 10000);
+	for (size_t off = 0; off < xrgb.size();)
+	{
+		uint32_t len = (uint32_t)std::min<size_t>(512 * 1024, xrgb.size() - off);
+		uint32_t o = (uint32_t)off;
+		uint8_t cdb[10] = { SC_HEKATE_SCREEN, 0,
+			(uint8_t)(o >> 24), (uint8_t)(o >> 16), (uint8_t)(o >> 8), (uint8_t)o,
+			(uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
+		if (!dev_->command(cdb, ScsiDir::ToHost, {xrgb.data() + off, len}, 10000))
+			return false;
+		off += len;
+	}
+	return true;
 }
 
 bool HekateDevice::saveBmp(const std::string &path, const std::vector<uint8_t> &xrgb)
