@@ -2414,13 +2414,8 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 	usbd_gadget_ums_t ums = {0};
 
 	// Get USB Controller ops.
-	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210)
-		usb_device_get_ops(&usb_ops);
-	else
-	{
-		ums.xusb = true;
-		xusb_device_get_ops(&usb_ops);
-	}
+	ums.xusb = true;
+	xusb_device_get_ops(&usb_ops);
 
 	usbs->set_text(usbs->label, "#C7EA46 Status:# Started USB");
 

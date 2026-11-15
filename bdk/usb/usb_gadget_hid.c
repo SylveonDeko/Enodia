@@ -393,10 +393,7 @@ int usb_device_gadget_hid(usb_ctxt_t *usbs)
 	u32 polling_time;
 
 	// Get USB Controller ops.
-	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210)
-		usb_device_get_ops(&usb_ops);
-	else
-		xusb_device_get_ops(&usb_ops);
+	xusb_device_get_ops(&usb_ops);
 
 	// Always push packets by default.
 	//! TODO: For now only per polling rate or on change is supported.
