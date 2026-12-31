@@ -39,8 +39,8 @@ typedef struct _jc_bt_conn_t
 
 #define JC_ID_L     0x01 // Joycon (L). Mask for Hori (L).
 #define JC_ID_R     0x02 // Joycon (R). Mask for Hori (R).
-#define JC_ID_HORI  0x20 // Mask for Hori. Actual ids: 0x21, 0x22.
-#define JC_ID_PRO   (JC_ID_L | JC_ID_R) // Pro Controller, both halves in one report.
+#define JC_ID_HORI  0x20 // Mask for Hori
+#define JC_ID_PRO   (JC_ID_L | JC_ID_R) // Pro Controller, both halves in one report
 
 typedef struct _jc_info_t
 {

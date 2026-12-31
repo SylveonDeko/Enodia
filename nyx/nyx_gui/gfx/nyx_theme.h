@@ -87,7 +87,7 @@ extern uint32_t theme_bg_color;
 extern nyx_palette_t nyx_pal;
 extern nyx_styles_t nyx_st;
 
-//! Builds the palette from the background base color (0: default dark) and accent hue (0: default teal).
+// Builds the palette from the background base color (0: default dark) and accent hue (0: default teal)
 lv_theme_t *nyx_theme_init(lv_display_t *disp, uint32_t bg_color, uint16_t hue);
 
 #endif

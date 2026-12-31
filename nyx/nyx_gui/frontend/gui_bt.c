@@ -66,7 +66,6 @@ static void _bt_try_start()
 	if (!n_cfg.bt_enable || bt_is_running() || bt_start_failed || !bt_pairing.count)
 		return;
 
-	// The module and the firmware patch live on the card.
 	bool mounted_here;
 	if (!_bt_sd_begin(&mounted_here))
 		return;
@@ -125,9 +124,9 @@ static bool _bt_pairing_init_local()
 	return true;
 }
 
-// Adds a record. A key read from the controller itself is current and replaces the others of that address. Keys
-// from HOS are candidates, sysMMC and emuMMC can disagree, so they are kept side by side. A record without a type
-// takes the type already known for that address.
+// Adds a record
+// from HOS are candidates, sysMMC and emuMMC can disagree, so they are kept side by side
+// takes the type already known for that address
 static bool _bt_pairing_store(bt_hci_key_t *key_in, bool current)
 {
 	bt_hci_key_t key = *key_in;
@@ -177,7 +176,6 @@ static bool _bt_pairing_add(const jc_bt_conn_t *conn)
 {
 	bt_hci_key_t key;
 
-	// Only pairings made with this console can reconnect to it.
 	for (u32 i = 0; i < 6; i++)
 		if (conn->host_mac[i] != bt_pairing.local_addr[5 - i])
 			return false;
@@ -200,7 +198,7 @@ static void _bt_sha256(void *hash, const void *data, u32 size)
 	se_sha_hash_256_oneshot(hash, data, size);
 }
 
-// Takes the controllers HOS paired on this console, from the settings save of the sysMMC or of a raw emuMMC.
+// Takes the controllers HOS paired on this console, from the settings save of the sysMMC or of a raw emuMMC
 static bool _bt_import_hos(u32 emu_sector)
 {
 	u32 img_size;
@@ -222,18 +220,15 @@ static bool _bt_import_hos(u32 emu_sector)
 			u16 vid = dev[0x40] | (dev[0x41] << 8);
 			u16 pid = dev[0x42] | (dev[0x43] << 8);
 
-			// Skip records without a link key and pads of other vendors, their input is not understood.
 			if (!dev[0x39] || (vid && vid != 0x057E))
 				continue;
 
-			// HOS keeps the address and the link key in the reverse byte order of HCI.
 			bt_hci_key_t key;
 			for (u32 j = 0; j < 6; j++)
 				key.addr[j] = dev[5 - j];
 			for (u32 j = 0; j < 16; j++)
 				key.key[j] = dev[0x29 + 15 - j];
 
-			// Without a PID the controller reports its type once it connects.
 			key.type = pid == 0x2006 ? JC_ID_L : (pid == 0x2007 ? JC_ID_R : (pid == 0x2009 ? JC_ID_PRO : 0));
 
 			changed |= _bt_pairing_store(&key, false);
@@ -247,7 +242,7 @@ static bool _bt_import_hos(u32 emu_sector)
 	return changed;
 }
 
-// Remembers the type a controller reported, so the next connection skips asking.
+// Remembers the type a controller reported, so the next connection skips asking
 static void _bt_pairing_learn_types()
 {
 	u32 conn_count = 0;
@@ -277,7 +272,6 @@ static void _bt_pairing_check()
 	if (!added || !n_cfg.bt_enable || !_bt_pairing_init_local())
 		return;
 
-	// Pairing records are only readable over the rails.
 	bool l_hos = false, r_hos = false;
 	jc_gamepad_rpt_t *pad = jc_get_bt_pairing_info(&l_hos, &r_hos);
 	if (!pad)
@@ -319,7 +313,6 @@ void nyx_bt_init()
 		memcpy(&bt_pairing, saved, sizeof(bt_pairing));
 	free(saved);
 
-	// Controllers paired in HOS, on the sysMMC and on an emuMMC, can connect here too.
 	if (n_cfg.bt_enable && _bt_pairing_init_local() && _bt_sd_begin(&mounted_here))
 	{
 		emummc_cfg_t emu;
@@ -349,7 +342,6 @@ void nyx_bt_set_enabled(bool enable)
 	n_cfg.bt_enable = enable;
 	bt_start_failed = false;
 
-	// Read the pairing of Joy-Cons that are already attached.
 	bt_rail_sides = 0;
 
 	if (enable)

@@ -1738,7 +1738,7 @@ static int _xusb_handle_get_descriptor(const usb_ctrl_setup_t *ctrl_setup)
 		if (usbd_xotg->port_speed == XUSB_SUPER_SPEED)
 		{
 			usbd_xotg->desc->dev->bcdUSB         = 0x300;
-			usbd_xotg->desc->dev->bMaxPacketSize = 9; // 2^9 = 512 bytes.
+			usbd_xotg->desc->dev->bMaxPacketSize = 9;
 		}
 		else
 		{
@@ -2200,7 +2200,6 @@ static int _xusb_ep_operation(u32 tries)
 			break;
 		case XUSB_TRB_SETUP:
 			setup_event_trb = (setup_event_trb_t *)event_trb;
-			// T210 raises setup events with sequence number 0xFFFE/0xFFFF that must be dropped.
 			if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210 && setup_event_trb->ctrl_seq_num >= 0xFFFE)
 			{
 				xusb_set_ep_stall(XUSB_EP_CTRL_IN, USB_EP_CFG_STALL);

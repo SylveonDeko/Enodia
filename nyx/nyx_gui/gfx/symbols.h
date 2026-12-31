@@ -18,7 +18,7 @@
 #ifndef _NYX_SYMBOLS_H_
 #define _NYX_SYMBOLS_H_
 
-// hekate symbols in the Supplemental Private Use Area-A, U+F800 to U+F831.
+// hekate symbols in the Supplemental Private Use Area-A, U+F800 to U+F831
 #define SYMBOL_DOT             "\xEF\xA0\x80"
 #define SYMBOL_CLOCK           "\xEF\xA0\x81"
 #define SYMBOL_LIST            "\xEF\xA0\x82"

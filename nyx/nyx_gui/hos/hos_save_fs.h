@@ -19,7 +19,7 @@
 
 #include <utils/types.h>
 
-// Read only access to the files of a HOS save container held in memory. Hashes and the CMAC are not verified.
+// Read only access to the files of a HOS save container held in memory
 typedef struct _save_fs_t
 {
 	const u8 *img;
@@ -48,7 +48,7 @@ typedef struct _save_fs_t
 typedef void (*save_fs_sha256_t)(void *hash, const void *data, u32 size);
 
 int  save_fs_open(save_fs_t *fs, const u8 *img, u32 img_size, save_fs_sha256_t sha256);
-// Reads a file from the save root, the first file when name is NULL. The caller frees the buffer.
+// Reads a file from the save root, the first file when name is NULL
 int  save_fs_read_file(save_fs_t *fs, const char *name, u8 **data, u32 *size);
 void save_fs_close(save_fs_t *fs);
 

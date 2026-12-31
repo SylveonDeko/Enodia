@@ -220,7 +220,7 @@ typedef struct _usb_ctxt_t
 	void *label;
 	void (*set_text)(void *, const char *);
 
-	// Action requested by the host over UMS. Set when the gadget returns.
+	// Action requested by the host over UMS
 	u32 action;
 	u32 action_arg;
 } usb_ctxt_t;

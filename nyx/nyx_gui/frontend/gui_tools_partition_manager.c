@@ -2139,7 +2139,6 @@ static void _update_partition_bar()
 	u32 bar_l4t_size = bar_width * (part_info.l4t_size >> 10) / total_size;
 	u32 bar_and_size = bar_width * (part_info.and_size >> 10) / total_size;
 
-	// Update bar widths. HOS takes what is left.
 	lv_obj_set_width(part_info.bar_hos, bar_width - bar_emu_size - bar_l4t_size - bar_and_size);
 	lv_obj_set_width(part_info.bar_emu, bar_emu_size);
 	lv_obj_set_width(part_info.bar_l4t, bar_l4t_size);
@@ -2416,7 +2415,6 @@ static void _create_mbox_check_files_total_size()
 
 	u32 bar_and_size = bar_width - bar_hos_size - bar_emu_size - bar_l4t_size;
 
-	// Create HOS, emuMMC, L4T and GPT bars.
 	lv_obj_t *layout = nyx_cont_create(nyx_mbox_get_content(mbox));
 	lv_obj_set_size(layout, bar_width, LV_DPI / 3);
 	lv_obj_set_flex_flow(layout, LV_FLEX_FLOW_ROW);
@@ -2907,7 +2905,6 @@ lv_result_t create_window_partition_manager(bool emmc)
 	part_info.bar_l4t = _create_part_segment(layout, 0x00DDFF);
 	part_info.bar_and = _create_part_segment(layout, 0xFF8000);
 
-	// Create slider rows with their type and size labels.
 	s_printf(txt_buf, "#96FF00 %4d GiB#", (part_info.total_sct - AU_ALIGN_SECTORS) >> 11 >> 10);
 	lv_obj_t *row = _create_part_row(win, !emmc ? "#96FF00 "SYMBOL_DOT" HOS (FAT32):#" : "#96FF00 "SYMBOL_DOT" eMMC (USER):#",
 		&part_info.lbl_hos, txt_buf);
@@ -2936,7 +2933,6 @@ lv_result_t create_window_partition_manager(bool emmc)
 	row = _create_part_row(win, "#00DDFF "SYMBOL_DOT" Linux (EXT4):#", &part_info.lbl_l4t, "#00DDFF    0 GiB#");
 	_create_part_slider(row, 0x006E80, 0x00DDFF, 0x00B1CC, (part_info.total_sct - extra_sct) / SECTORS_PER_GB, _action_slider_l4t);
 
-	// Create Android size slider. Subtract android reserved size.
 	row = _create_part_row(win, "#FF8000 "SYMBOL_DOT" Android (USER):#", &part_info.lbl_and, "#FF8000    0 GiB#");
 	_create_part_slider(row, 0x804000, 0xFF8000, 0xCC6600,
 		(part_info.total_sct - extra_sct) / SECTORS_PER_GB - (AND_SYS_SIZE_MB / 1024), _action_slider_and);
@@ -2964,7 +2960,6 @@ lv_result_t create_window_partition_manager(bool emmc)
 	if (!emmc)
 		nyx_win_add_btn_left(win, SYMBOL_USB"  SD UMS", _action_part_manager_ums_sd);
 
-	// Create Flash Linux button. Disable it if partition not found.
 	btn_flash_l4t = nyx_win_add_btn_left(win, SYMBOL_DOWNLOAD"  Flash Linux", _action_check_flash_linux);
 	u32 size_sct = _get_available_l4t_partition();
 	if (!l4t_flash_ctxt.offset_sct || size_sct < 0x800000)

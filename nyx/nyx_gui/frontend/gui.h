@@ -70,19 +70,19 @@ extern char *text_color;
 
 extern gui_status_bar_ctx status_bar;
 
-//! Runs action on a click of obj. The action can be fetched back to trigger it by other means.
+// Runs action on a click of obj
 void nyx_obj_set_action(lv_obj_t *obj, nyx_action_t action);
 nyx_action_t nyx_obj_get_action(lv_obj_t *obj);
-//! Long press action. Set it after the click action, a release after a long press skips the click one.
+// Long press action
 void nyx_obj_set_long_action(lv_obj_t *obj, nyx_action_t action);
-//! Runs action when the value of a slider, dropdown or roller changes.
+// Runs action when the value of a slider, dropdown or roller changes
 void nyx_obj_set_change_action(lv_obj_t *obj, nyx_action_t action);
-//! Semi transparent look for buttons drawn over the custom background.
+// Semi transparent look for buttons drawn over the custom background
 void nyx_btn_bg_transp(lv_obj_t *btn);
-//! Accent filled look for the main action of a window.
+// Accent filled look for the main action of a window
 void nyx_btn_set_primary(lv_obj_t *btn);
 
-//! Modal message box. Map entries start with an LVGL 5 button control byte, hidden ones still count for btn_idx.
+// Modal message box
 lv_obj_t *nyx_mbox_create(const char *text, const char * const *btn_map, nyx_mbox_action_t action, int32_t width);
 void nyx_mbox_add_btns(lv_obj_t *mbox, const char * const *btn_map, nyx_mbox_action_t action);
 void nyx_mbox_set_text(lv_obj_t *mbox, const char *text);
@@ -92,35 +92,35 @@ lv_obj_t *nyx_mbox_from_obj(lv_obj_t *obj);
 void nyx_mbox_close(lv_obj_t *mbox);
 lv_result_t nyx_mbox_close_action(lv_obj_t *mbox, u32 btn_idx);
 void nyx_mbox_auto_close(lv_obj_t *mbox, u32 delay_ms);
-//! Short notice above the bottom bar that fades out by itself.
+// Short notice above the bottom bar that fades out by itself
 void nyx_toast(const char *text);
-//! Text recolor hook. The lime highlight follows the accent color when a hue is set.
+// Text recolor hook
 lv_color_t nyx_recolor_remap(lv_color_t color);
-//! On screen cancel for long operations, they poll nyx_op_cancel_check() which also takes VOL+ and VOL- or B.
+// On screen cancel for long operations
 lv_obj_t *nyx_op_cancel_create(lv_obj_t *win);
 void nyx_op_cancel_end();
 bool nyx_op_cancel_check();
 
-//! Timer that calls cb with param, LVGL 5 task style.
+// Timer that calls cb with param, LVGL 5 task style
 lv_timer_t *nyx_task_create(void (*cb)(void *param), u32 period, void *param);
 void nyx_task_once(void (*cb)(void *param), void *param);
 void nyx_task_del(lv_timer_t *task);
 
-//! Full screen window above the status bar. Returns its content area, children go there.
+// Full screen window above the status bar
 lv_obj_t *nyx_create_standard_window(const char *win_title, nyx_action_t close_action);
-//! Any object inside a window works as win for these.
+// Any object inside a window works as win for these
 lv_obj_t *nyx_win_from_obj(lv_obj_t *obj);
 lv_obj_t *nyx_win_get_header(lv_obj_t *win);
 lv_obj_t *nyx_win_get_content(lv_obj_t *win);
 lv_obj_t *nyx_win_get_footer(lv_obj_t *win);
-//! Footer buttons sit at the bottom right next to Close, the left variant starts from the other edge.
+// Footer buttons sit at the bottom right next to Close, the left variant starts from the other edge
 lv_obj_t *nyx_win_add_btn(lv_obj_t *win, const char *text, nyx_action_t action);
 lv_obj_t *nyx_win_add_btn_left(lv_obj_t *win, const char *text, nyx_action_t action);
 void nyx_win_close(lv_obj_t *obj);
 lv_result_t nyx_win_close_action(lv_obj_t *btn);
 void nyx_window_toggle_buttons(lv_obj_t *win, bool disable);
 
-//! Checkable full width row with a switch. nyx_generic_onoff_toggle syncs the switch to the row.
+// Checkable full width row with a switch
 void nyx_create_onoff_button(lv_obj_t *parent, lv_obj_t *btn, const char *btn_name, nyx_action_t action, bool transparent);
 lv_result_t nyx_generic_onoff_toggle(lv_obj_t *btn);
 
@@ -128,7 +128,7 @@ lv_obj_t *nyx_label_create(lv_obj_t *parent, const char *text);
 lv_obj_t *nyx_btn_create(lv_obj_t *parent, const char *text, nyx_action_t action);
 lv_obj_t *nyx_btn_get_label(lv_obj_t *btn);
 lv_obj_t *nyx_hint_create(lv_obj_t *parent, const char *text);
-//! Flex column with an optional title and separator line.
+// Flex column with an optional title and separator line
 lv_obj_t *nyx_section_create(lv_obj_t *parent, const char *title, int32_t width);
 lv_obj_t *nyx_cont_create(lv_obj_t *parent);
 lv_obj_t *nyx_line_create(lv_obj_t *parent, int32_t width, int32_t height);
@@ -149,7 +149,7 @@ void nyx_launch_hos(u8 idx, u8 more_cfg);
 void nyx_reboot(bool ofw);
 lv_result_t nyx_save_options_action(lv_obj_t *btn);
 void nyx_chainload(void *entry);
-//! Status bar text for USB control: 0 hidden, 1 enabled, 2 connected to a host.
+// Status bar text for USB control: 0 hidden, 1 enabled, 2 connected to a host
 void nyx_status_bar_usb(u32 state);
 
 #endif

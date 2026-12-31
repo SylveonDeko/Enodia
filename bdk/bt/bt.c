@@ -66,7 +66,6 @@ static bool _bt_load()
 	bt_mod.jc_bt_input        = jc_bt_input;
 	bt_mod.jc_is_attached     = jc_is_attached;
 
-	// The module stays resident for the session.
 	if (!ianos_static_module(BT_MODULE_PATH, &bt_mod))
 	{
 		bt_error = BT_ERR_MODULE_LOAD;

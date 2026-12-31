@@ -32,7 +32,7 @@ enum
 	BT_HCI_PATCH_FAILED
 };
 
-// Addresses are in HCI order, least significant byte first.
+// Addresses are in HCI order, least significant byte first
 typedef struct _bt_hci_key_t
 {
 	u8 addr[6];
@@ -79,7 +79,7 @@ typedef struct _bt_hci_info_t
 	u8   patch;
 } bt_hci_info_t;
 
-// Filled by the host before the module entry runs, then by the module.
+// Filled by the host before the module entry runs, then by the module
 typedef struct _bt_mod_t
 {
 	u32 magic;

@@ -610,14 +610,12 @@ static lv_result_t _create_window_nyx_colors(lv_obj_t *btn)
 	for (u32 i = 0; i < ARRAY_SIZE(theme_colors); i++)
 		_create_color_button(lv_button_create(presets), theme_colors[i], _preset_hue_action);
 
-	// Create hue slider and label.
 	color_test.hue_slider = _create_color_slider(win, LV_DPI * 213 / 20, 0, 359, color_test.hue, _slider_hue_action, &color_test.hue_label);
 
 	nyx_label_create(win, "Theme color:");
 
 	lv_obj_t *row = _create_row(win);
 
-	// Create red, green and blue sliders.
 	lv_obj_t *rgb = nyx_cont_create(row);
 	lv_obj_set_flex_flow(rgb, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(rgb, LV_DPI / 7, 0);
@@ -847,7 +845,6 @@ static lv_result_t _create_mbox_clock_edit(lv_obj_t *btn)
 	lv_obj_set_flex_flow(h1, LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_column(h1, LV_DPI / 20, 0);
 
-	// Create year and month rollers.
 	clock_ctxt.year = _create_clock_roller(h1, CLOCK_YEARLIST, time.year, _action_date_validation);
 	clock_ctxt.month = _create_clock_roller(h1,
 		"January\n"
@@ -1315,7 +1312,6 @@ lv_result_t create_win_nyx_options(lv_obj_t *parrent_btn)
 
 	_create_sep(sw_h2);
 
-	// Create launch list button.
 	_create_onoff_row(sw_h2, SYMBOL_LIST" Launch List", _launch_list_action, n_cfg.launch_list);
 
 	_create_options_hint(sw_h2,
@@ -1323,7 +1319,6 @@ lv_result_t create_win_nyx_options(lv_obj_t *parrent_btn)
 
 	_create_sep(sw_h2);
 
-	// Create USB control button.
 	_create_onoff_row(sw_h2, SYMBOL_USB" USB Control", _usb_ctrl_action, n_cfg.usb_ctrl);
 
 	_create_options_hint(sw_h2,
@@ -1331,7 +1326,6 @@ lv_result_t create_win_nyx_options(lv_obj_t *parrent_btn)
 
 	_create_sep(sw_h2);
 
-	// Create Bluetooth button.
 	_create_onoff_row(sw_h2, SYMBOL_KEYBOARD" Bluetooth", _bluetooth_action, n_cfg.bt_enable);
 
 	_create_options_hint(sw_h2,

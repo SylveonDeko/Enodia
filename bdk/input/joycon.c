@@ -1068,7 +1068,6 @@ static bool _jc_send_leds(jc_dev_t *jc)
 	if (jc->leds_sent)
 		return 0;
 
-	// Clear any player number left over from a wireless session, HOS keeps them off on the rails.
 	u8 leds = 0;
 	_jc_send_hid_cmd(jc, JC_HID_SUBCMD_SET_LEDS, &leds, 1);
 	jc->leds_sent = true;
@@ -1329,13 +1328,11 @@ static void _jc_get_dev_info(jc_dev_t *jc, jc_info_t *info, u8 batt, bool left)
 		memcpy(info->grip_r, buf + 9, 3);
 	}
 
-	// Factory stick calibration is all 0xFF when missing, user calibration starts with B2 A1.
 	if (!_jc_spi_read(jc, left ? 0x603D : 0x6046, buf, 9))
 		info->factory_cal = buf[0] != 0xFF || buf[1] != 0xFF;
 	if (!_jc_spi_read(jc, left ? 0x8010 : 0x801B, buf, 2))
 		info->user_cal = buf[0] == 0xB2 && buf[1] == 0xA1;
 
-	// Regulated battery voltage, in 2.5 mV units.
 	for (u32 retries = 0; retries < 10; retries++)
 	{
 		_jc_send_hid_cmd(jc, JC_HID_SUBCMD_VOLTAGE, NULL, 0);
@@ -1666,7 +1663,6 @@ u8 jc_rail_connected()
 
 bool jc_is_attached(u8 type)
 {
-	// A Pro Controller never sits on a rail.
 	if (type == JC_ID_PRO)
 		return false;
 	if (type & JC_ID_L)
@@ -1679,13 +1675,11 @@ bool jc_is_attached(u8 type)
 
 void jc_bt_input(u8 type, const u8 *rpt, u32 len)
 {
-	// A Pro Controller reports both halves at once.
 	bool left = type & JC_ID_L;
 	bool right = type & JC_ID_R;
 	if (!left && !right)
 		return;
 
-	// No report means the link went down.
 	if (!rpt)
 	{
 		if (left)
@@ -1695,7 +1689,6 @@ void jc_bt_input(u8 type, const u8 *rpt, u32 len)
 		return;
 	}
 
-	// Standard and subcommand reply reports carry the same input header as wired ones.
 	const jc_hid_in_rpt_t *hid_pkt = (const jc_hid_in_rpt_t *)rpt;
 	if (len < 12 || (hid_pkt->cmd != JC_HID_INPUT_RPT && hid_pkt->cmd != JC_HID_SUBMCD_RPT))
 		return;
@@ -1722,7 +1715,6 @@ void jc_bt_input(u8 type, const u8 *rpt, u32 len)
 
 static void _jc_bt_merge()
 {
-	// A Joy-Con on the rail takes priority over its wireless link.
 	if (!jc_l.connected && jc_bt_l.connected)
 	{
 		jc_gamepad.conn_l = true;

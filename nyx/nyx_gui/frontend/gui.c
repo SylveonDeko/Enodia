@@ -74,10 +74,10 @@ typedef struct _jc_lv_driver_t
 {
 	lv_indev_t *indev_jc;
 	lv_indev_t *indev_touch;
-// NYX_INDEV_READ_PERIOD * JC_CAL_MAX_STEPS = 264 ms.
+// NYX_INDEV_READ_PERIOD * JC_CAL_MAX_STEPS = 264 ms
 #define JC_CAL_MAX_STEPS (264 / NYX_INDEV_READ_PERIOD)
 
-// Cursor speed is per input read, so keep it constant per second.
+// Cursor speed is per input read, so keep it constant per second
 #define JC_CURSOR_DIV    (30 * 33 / NYX_INDEV_READ_PERIOD)
 	u32 calibration_step;
 	u16 cx_max;
@@ -190,7 +190,7 @@ static void _fade_in(lv_obj_t *obj)
 	lv_anim_start(&anim);
 }
 
-// Show the final state of anything still fading in, the caller is about to block.
+// Show the final state of anything still fading in, the caller is about to block
 static void _fade_finish()
 {
 	for (u32 i = 0; i < ARRAY_SIZE(fading); i++)
@@ -337,7 +337,7 @@ lv_obj_t *nyx_btn_get_label(lv_obj_t *btn)
 	return lv_obj_get_child(btn, 0);
 }
 
-//! Joins the line breaks that are inside a sentence, so the text wraps to the width it gets.
+// Joins the line breaks that are inside a sentence, so the text wraps to the width it gets
 static void _hint_reflow(char *text)
 {
 	for (char *p = strchr(text, '\n'); p; p = strchr(p + 1, '\n'))
@@ -488,7 +488,7 @@ lv_obj_t *nyx_mbox_get_label(lv_obj_t *mbox)
 	return NULL;
 }
 
-//! Moves a leading "#RRGGBB Title#" line that is followed by a blank line into the box header.
+// Moves a leading "#RRGGBB Title#" line that is followed by a blank line into the box header
 static const char *_mbox_split_title(lv_obj_t *mbox, const char *text)
 {
 	if (!text || text[0] != '#' || strlen(text) < 12 || text[7] != ' ')
@@ -536,7 +536,7 @@ static bool _text_has_any(const char *text, const char * const *words)
 	return false;
 }
 
-//! Destructive choices turn red. A single remaining choice next to Cancel or Close becomes the primary one.
+// Destructive choices turn red
 static void _mbox_style_btns(lv_obj_t *footer)
 {
 	static const char * const neutral[] = { "Cancel", "Close", "Do not", "No", NULL };
@@ -739,7 +739,6 @@ static void _disp_flush(lv_display_t *disp, const lv_area_t *area, u8 *px_map)
 		goto out;
 	}
 
-	// Rotate to the back framebuffer and flip at vblank.
 	vic_sfc.src_buf = (u32)(uptr)fb_front;
 	vic_sfc.dst_buf = fb_back;
 	vic_set_surface(&vic_sfc);
@@ -1008,7 +1007,7 @@ static void _fts_touch_read(lv_indev_t *indev, lv_indev_data_t *data)
 static lv_obj_t *main_tv;
 static u32 scr_base_children;
 
-// L and R step through the tabs while nothing covers them, Home closes the open windows and shows Home.
+// L and R step through the tabs while nothing covers them, Home closes the open windows and shows Home
 static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
 {
 	static bool l_prev, r_prev, home_prev;
@@ -1026,7 +1025,6 @@ static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
 
 	if (home_edge)
 	{
-		// Close from the top through each window's own action, so its cleanup runs. Message boxes stay.
 		for (u32 i = 0; i < 8 && lv_obj_get_child_count(scr) > scr_base_children; i++)
 		{
 			lv_obj_t *win = lv_obj_get_child(scr, -1);
@@ -1055,7 +1053,7 @@ static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
 		lv_tabview_set_active(main_tv, cur + 1, LV_ANIM_OFF);
 }
 
-//! Close button of the topmost window, none while a message box is up or the button is disabled.
+// Close button of the topmost window, none while a message box is up or the button is disabled
 static lv_obj_t *_win_top_close_btn()
 {
 	lv_obj_t *top = lv_layer_top();
@@ -1128,7 +1126,7 @@ static lv_obj_t *_nav_context()
 	return main_tv;
 }
 
-//! Fills the focus group with what is on top: a message box, the top window or the active tab.
+// Fills the focus group with what is on top: a message box, the top window or the active tab
 static void _nav_rebuild()
 {
 	lv_obj_t *focused = lv_group_get_focused(nav_group);
@@ -1881,7 +1879,6 @@ void reload_nyx(lv_obj_t *obj, bool force)
 		{
 			sd_unmount();
 
-			// Remove lvgl object in case of being invoked from a message box.
 			if (obj)
 				nyx_mbox_close(obj);
 
@@ -2691,7 +2688,6 @@ ini_parsing:
 			lv_obj_center(mark);
 		}
 
-		// Set autoboot index and action.
 		nyx_obj_set_idx(entry, entry_idx);
 		nyx_obj_set_action(entry, !more_cfg ? _launch_action : _launch_more_cfg_action);
 
@@ -2980,12 +2976,10 @@ static void _nyx_main_menu()
 	// Initialize global styles.
 	_nyx_set_default_styles();
 
-	// Create screen.
 	lv_obj_t *scr = lv_obj_create(NULL);
 	lv_obj_set_scrollable(scr, false);
 	lv_screen_load(scr);
 
-	// Add a custom background if exists.
 	if (hekate_bg)
 	{
 		lv_obj_t *img = lv_image_create(scr);
@@ -3046,7 +3040,6 @@ static void _nyx_main_menu()
 	lv_obj_set_style_bg_color(line, lv_color_hex(0xDDDDDD), 0);
 	lv_obj_set_pos(line, LV_DPI * 3 / 10, NYX_WIN_HEIGHT);
 
-	// Check for unsaved options when leaving the tab.
 	lv_obj_add_event_cb(tv, _tab_load_action, LV_EVENT_VALUE_CHANGED, NULL);
 
 	main_tv = tv;

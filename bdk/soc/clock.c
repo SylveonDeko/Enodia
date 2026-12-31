@@ -131,7 +131,7 @@ static clk_rst_t _clock_sor1 = {
 	RST_DEV_X_SET, CLK_ENB_X_SET, CLK_RST_CONTROLLER_CLK_SOURCE_SOR1,        CLK_X_SOR1,        0, CLK_SRC_DIV(2)   // 204 MHz.
 };
 static clk_rst_t _clock_dpaux1 = {
-	RST_DEV_Y_SET, CLK_ENB_Y_SET, CLK_NO_SOURCE,                             CLK_Y_DPAUX1,      0, 0                // 24 MHz (sor_safe).
+	RST_DEV_Y_SET, CLK_ENB_Y_SET, CLK_NO_SOURCE,                             CLK_Y_DPAUX1,      0, 0                // 24 MHz (sor_safe)
 };
 static clk_rst_t _clock_disp2 = {
 	RST_DEV_L_SET, CLK_ENB_L_SET, CLK_RST_CONTROLLER_CLK_SOURCE_DISP2,       CLK_L_DISP2,       5, 0                // PLLD2_OUT0.
@@ -540,11 +540,10 @@ void clock_enable_plld(u32 divp, u32 divn, bool lowpower, bool tegra_t210)
 	_clock_pll_wait_lock(CLK_RST_CONTROLLER_PLLD_BASE, 1000);
 }
 
-// PLLD2 and PLLDP share a layout: IDDQ in BASE, SDM fraction in CTRL2, SDM enable in CFG.
+// PLLD2 and PLLDP share a layout: IDDQ in BASE, SDM fraction in CTRL2, SDM enable in CFG
 static int _clock_pll_dss_enable(u32 base, u32 misc0, u32 cfg, u32 ctrl1, u32 ctrl2, u32 misc4,
 	u32 cfg_val, u32 ctrl1_val, u32 ctrl2_val, u32 divn, u32 divp_hw, bool tegra_t210)
 {
-	// Disable and power down before reprogramming.
 	CLOCK(base) &= ~PLL_BASE_ENABLE;
 	CLOCK(base) |= PLLDSS_BASE_IDDQ;
 
@@ -555,7 +554,6 @@ static int _clock_pll_dss_enable(u32 base, u32 misc0, u32 cfg, u32 ctrl1, u32 ct
 	if (!tegra_t210)
 		CLOCK(misc4) = 0;
 
-	// DIVM is 1 for the 38.4 MHz oscillator. N = DIVN + 1/2 + SDM/8192.
 	CLOCK(base) = PLLDSS_BASE_IDDQ | (divp_hw << 19) | (divn << 8) | 1;
 	CLOCK(base) &= ~PLLDSS_BASE_IDDQ;
 	usleep(5);
@@ -580,19 +578,19 @@ void clock_disable_plld2()
 	CLOCK(CLK_RST_CONTROLLER_PLLD2_BASE) |= PLLDSS_BASE_IDDQ;
 }
 
-// 270 MHz, the DP macro clock for every link rate. Spread spectrum stays off.
+// 270 MHz, the DP macro clock for every link rate
 int clock_enable_plldp(bool tegra_t210)
 {
 	if (tegra_t210)
 		return _clock_pll_dss_enable(CLK_RST_CONTROLLER_PLLDP_BASE, CLK_RST_CONTROLLER_PLLDP_MISC,
 			CLK_RST_CONTROLLER_PLLDP_SS_CFG, CLK_RST_CONTROLLER_PLLDP_SS_CTRL1, CLK_RST_CONTROLLER_PLLDP_SS_CTRL2,
 			CLK_RST_CONTROLLER_PLLDP_MISC4_B01,
-			PLLDSS_SDM_EN, 0xF400F0DA, 0x2004F400, 28, 3, true); // 38.4 * 28.125 / 4.
+			PLLDSS_SDM_EN, 0xF400F0DA, 0x2004F400, 28, 3, true);
 
 	return _clock_pll_dss_enable(CLK_RST_CONTROLLER_PLLDP_BASE, CLK_RST_CONTROLLER_PLLDP_MISC,
 		CLK_RST_CONTROLLER_PLLDP_SS_CFG, CLK_RST_CONTROLLER_PLLDP_SS_CTRL1, CLK_RST_CONTROLLER_PLLDP_SS_CTRL2,
 		CLK_RST_CONTROLLER_PLLDP_MISC4_B01,
-		PLLDSS_SDM_EN, 0xF600F200, 0x2005F600, 42, 5, false); // 38.4 * 42.1875 / 6.
+		PLLDSS_SDM_EN, 0xF600F200, 0x2005F600, 42, 5, false);
 }
 
 void clock_disable_plldp()
@@ -871,7 +869,6 @@ void clock_enable_uphy_mgmt_clk()
 {
 	CLOCK(CLK_RST_CONTROLLER_PLLP_MISC1) |= PLLP_MISC1_HSIO_EN | PLLP_MISC1_XUSB_EN;
 
-	// The UPHY management clock only exists on T210B01.
 	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210)
 		return;
 

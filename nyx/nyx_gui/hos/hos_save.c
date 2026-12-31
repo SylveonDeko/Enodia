@@ -23,10 +23,10 @@
 #include "hos.h"
 #include "hos_save.h"
 
-// A raw emuMMC keeps BOOT0 and BOOT1 ahead of its GPP, 4 MiB each.
+// A raw emuMMC keeps BOOT0 and BOOT1 ahead of its GPP, 4 MiB each
 #define EMUMMC_GPP_OFFSET 0x4000
 
-// Finds SYSTEM in the GPT of a raw emuMMC partition. Partition sectors are relative to the emuMMC GPP.
+// Finds SYSTEM in the GPT of a raw emuMMC partition
 static int _emu_system_part(u32 gpp, emmc_part_t *part)
 {
 	gpt_t *gpt = malloc(sizeof(gpt_t));
@@ -60,8 +60,7 @@ static int _emu_system_part(u32 gpp, emmc_part_t *part)
 	return res;
 }
 
-// Reads a whole system save container from the SYSTEM partition, of the raw emuMMC at emu_sector or of the
-// sysMMC when it is 0. The SD card must be up for an emuMMC. The caller frees the buffer.
+// Reads a whole system save container from the SYSTEM partition, of the raw emuMMC at emu_sector, or of the sysMMC when it is 0
 void *hos_system_save_read(u64 save_id, u32 emu_sector, u32 *size)
 {
 	void *buf = NULL;

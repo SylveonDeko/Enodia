@@ -171,7 +171,7 @@ void arch_cache_invalidate(const void *addr, u64 len)
 	_dsb();
 }
 
-// Maintenance by address goes to the point of coherency per line, set/way is far cheaper past small buffers.
+// Largest range maintained by address, set/way above it
 #define CACHE_RANGE_MAX SZ_64K
 
 void bpmp_cache_clean_range(const void *buf, u32 len)
@@ -228,7 +228,7 @@ static u32 _hex_u32(const char *p)
 	return v;
 }
 
-// The build appends "NSYM" and sorted "addr name" lines past the zeroed region.
+// The build appends "NSYM" and sorted "addr name" lines past the zeroed region
 static void _sym_lookup(u64 pc, char *out, u32 out_sz)
 {
 	const char *p   = __bss_end;
@@ -438,7 +438,6 @@ void arch_idle_init()
 	if (!counter_ready)
 		return;
 
-	// Event stream on counter bit 8, a WFE wake about every 27us.
 	u64 evnt = (8 << 4) | BIT(2);
 	__asm__ volatile("msr cntkctl_el1, %0" :: "r"(evnt));
 	__asm__ volatile("msr cnthctl_el2, %0" :: "r"(evnt | BIT(0) | BIT(1)));

@@ -1265,7 +1265,7 @@ static FRESULT put_chain_fat32 (
 )
 {
 	BYTE *fbuf = (BYTE *)SDXC_BUF_ALIGNED;
-	UINT epsec = SS(fs) / 4;	/* Entries per sector */
+	UINT epsec = SS(fs) / 4;
 	DWORD clst = scl, end = scl + tcl;
 	DWORD sect = fs->fatbase + scl / epsec;
 	DWORD last = fs->fatbase + (end - 1) / epsec;
@@ -1273,12 +1273,12 @@ static FRESULT put_chain_fat32 (
 
 	if (scl < 2 || end > fs->n_fatent || tcl == 0) return FR_INT_ERR;
 
-	res = sync_window(fs);	/* Flush the window, the FAT is written directly */
+	res = sync_window(fs);
 	if (res != FR_OK) return res;
 
 	while (sect <= last) {
 		DWORD cnt = MIN(last - sect + 1, FF_GETFREE_CHUNK_SECTORS);
-		DWORD base = (sect - fs->fatbase) * epsec;	/* First entry held by this chunk */
+		DWORD base = (sect - fs->fatbase) * epsec;
 		if (disk_read(fs->pdrv, fbuf, sect, cnt) != RES_OK) return FR_DISK_ERR;
 		for (; clst < end && clst < base + cnt * epsec; clst++) {
 			BYTE *p = fbuf + (clst - base) * 4;
@@ -1290,7 +1290,7 @@ static FRESULT put_chain_fat32 (
 		sect += cnt;
 	}
 
-	fs->winsect = 0xFFFFFFFF;	/* Window no longer reflects the FAT */
+	fs->winsect = 0xFFFFFFFF;
 
 	return FR_OK;
 }
@@ -5061,7 +5061,7 @@ FRESULT f_getfree (
 					} while (clst);
 				} else
 #endif
-				{	/* FAT16/32: Scan WORD/DWORD FAT entries in large chunks */
+				{
 					BYTE *fbuf = (BYTE *)SDXC_BUF_ALIGNED;
 					UINT esz = (fs->fs_type == FS_FAT16) ? 2 : 4;
 					DWORD fsect = (fs->n_fatent * esz + SS(fs) - 1) / SS(fs);

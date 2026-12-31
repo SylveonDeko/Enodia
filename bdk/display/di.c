@@ -929,7 +929,6 @@ void display_set_framebuffer(u32 window, void *fb)
 
 void display_flip_framebuffer(u32 window, void *fb)
 {
-	// The window update applies immediately, so do it inside vertical blanking.
 	display_enable_interrupt(DC_CMD_INT_V_BLANK_INT);
 	display_wait_interrupt(DC_CMD_INT_V_BLANK_INT);
 	display_set_framebuffer(window, fb);

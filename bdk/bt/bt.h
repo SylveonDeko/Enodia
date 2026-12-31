@@ -30,7 +30,7 @@ enum
 	BT_ERR_PAIRING
 };
 
-// Pairing records of controllers paired to this console, plus its own address.
+// Pairing records of controllers paired to this console, plus its own address
 typedef struct _bt_pairing_t
 {
 	u32 magic;

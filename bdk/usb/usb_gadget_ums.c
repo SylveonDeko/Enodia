@@ -2558,7 +2558,6 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 
 		_send_status(&ums, &ums.bulk_ctxt);
 
-		// Host requested an action. Leave after the status was sent.
 		if (ums.action)
 			raise_exception(&ums, UMS_STATE_EXIT);
 	} while (ums.state != UMS_STATE_TERMINATED);

@@ -19,7 +19,7 @@
 
 #include <utils/types.h>
 
-// System settings save, holds the Bluetooth pairing database.
+// System settings save, holds the Bluetooth pairing database
 #define HOS_SAVE_SYSTEM_SETTINGS 0x8000000000000050ull
 
 void *hos_system_save_read(u64 save_id, u32 emu_sector, u32 *size);

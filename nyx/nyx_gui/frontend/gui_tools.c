@@ -780,14 +780,12 @@ static lv_result_t _create_window_usb_tools(lv_obj_t *parent)
 		"Allows you to mount the SD Card to a PC/Phone.\n"
 		"#C7EA46 All operating systems are supported. Access is# #FF8000 Read/Write.#");
 
-	// Create RAW GPP, BOOT0 and BOOT1 buttons.
 	lv_obj_t *row = _create_btn_row(h1);
 	lv_obj_set_style_margin_top(row, LV_DPI / 5, 0);
 	nyx_btn_create(row, SYMBOL_CHIP"  eMMC RAW GPP", _action_ums_emmc_gpp);
 	nyx_btn_create(row, "BOOT0", _action_ums_emmc_boot0);
 	nyx_btn_create(row, "BOOT1", _action_ums_emmc_boot1);
 
-	// Create emuMMC RAW GPP, BOOT0 and BOOT1 buttons.
 	row = _create_btn_row(h1);
 	nyx_btn_create(row, SYMBOL_MODULES_ALT"  emu RAW GPP", _action_ums_emuemmc_gpp);
 	nyx_btn_create(row, "BOOT0", _action_ums_emuemmc_boot0);

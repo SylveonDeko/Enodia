@@ -48,7 +48,6 @@ static void *_ianos_alloc_cb(el_ctx *ctx, Elf_Addr phys, Elf_Addr virt, Elf_Addr
 static void _ianos_sync_code(void *buf, u32 size)
 {
 #ifdef __aarch64__
-	// Instruction fetches must see the relocated code, not stale lines.
 	bpmp_cache_clean_range(buf, size);
 	__asm__ volatile("dsb ish; ic iallu; dsb ish; isb" ::: "memory");
 #endif
@@ -63,7 +62,6 @@ static el_status _ianos_read_cb(el_ctx *ctx, void *dest, size_t nb, size_t offse
 
 static void *_ianos_alloc_image(el_ctx *ctx, void **raw)
 {
-	// Honor the segment alignment. AArch64 position independent code also addresses data by 4KB page.
 	uptr align = MAX(ctx->align, 0x10);
 #ifdef __aarch64__
 	align = MAX(align, SZ_4K);

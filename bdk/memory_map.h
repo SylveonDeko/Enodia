@@ -26,7 +26,7 @@
 #define  IPL_SZ_MAX          SZ_128K
 
 #ifdef __aarch64__
-#define XUSB_RING_ADDR    0x4002C000 // XUSB EP context and TRB ring buffers. Above hekate, which keeps running.
+#define XUSB_RING_ADDR    0x4002C000 // XUSB EP context and TRB ring buffers
 #else
 #define XUSB_RING_ADDR    0x40020000 // XUSB EP context and TRB ring buffers.
 #endif
@@ -44,9 +44,9 @@
 #define  IPL_RELOC_SZ            0x10
 #define EXCP_STORAGE_ADDR  0x4003FF10
 #define  EXCP_STORAGE_SZ         0x10
-#define EXCP_REGS_ADDR     0x40030900 // R0-R3, SP_sys, LR_sys.
+#define EXCP_REGS_ADDR     0x40030900 // R0-R3, SP_sys, LR_sys
 #define  EXCP_REGS_SZ            0x18
-#define NYX64_MBOX_ADDR    0x40030A00 // AArch64 Nyx to hekate mailbox.
+#define NYX64_MBOX_ADDR    0x40030A00 // AArch64 Nyx to hekate mailbox
 
 /* --- DRAM START --- */
 #define DRAM_START     0x80000000
@@ -59,7 +59,7 @@
 // Heap buffer.
 #define IPL_HEAP_START 0x82000000
 #define  IPL_HEAP_SZ     (SZ_256M)
-#define NYX64_HEAP_START 0x8A000000 // Above the hekate heap that keeps running on the BPMP.
+#define NYX64_HEAP_START 0x8A000000 // Above the hekate heap that keeps running on the BPMP
 
 #define SMMU_HEAP_ADDR 0x92000000
 /* --- Gap: 1280MB 0x96000000 - 0xE4FFFFFF --- */
@@ -81,15 +81,15 @@
 //#define DRAM_LIB_ADDR    0xE0000000
 /* --- Chnldr: 252MB 0xC03C0000 - 0xCFFFFFFF --- */ //! Only used when chainloading.
 
-// UMS write cache slots. Used while UMS is active.
+// UMS write cache slots
 #define UMS_WCACHE_ADDR 0x96000000
 #define  UMS_WCACHE_SZ      SZ_32M
 
-// SDMMC ADMA descriptor table. Used by async transfers.
+// SDMMC ADMA descriptor table
 #define SDMMC_ADMA_TABLE_ADDR 0x98000000
 #define  SDMMC_ADMA_TABLE_SZ      SZ_64K
 
-// UMS read ahead slots. Used while UMS is active.
+// UMS read ahead slots
 #define UMS_RCACHE_ADDR 0x99000000
 #define  UMS_RCACHE_SZ      SZ_4M
 

@@ -257,7 +257,7 @@ static int _meta_remap_read(save_fs_t *fs, void *out, u64 offset, u32 size)
 	return _remap_read(fs->meta_remap, fs->meta_remap_count, fs->duplex_data, fs->duplex_data_size, 0, out, offset, size);
 }
 
-// Bitmaps are u32 words with the first block in the top bit, a set bit picks copy B.
+// Bitmaps are u32 words with the first block in the top bit, a set bit picks copy B
 static bool _bitmap_test(const u8 *bitmap, u32 bit)
 {
 	u32 word;
@@ -266,7 +266,7 @@ static bool _bitmap_test(const u8 *bitmap, u32 bit)
 	return word & (0x80000000u >> (bit & 31));
 }
 
-// Merges copies A and B of a duplex layer into one buffer, block by block as the bitmap picks them.
+// Merges copies A and B of a duplex layer into one buffer, block by block as the bitmap picks them
 static int _duplex_merge(save_fs_t *fs, u8 *out, u64 offset_a, u64 offset_b, u64 size, u32 block_power,
 	const u8 *bitmap, u64 bitmap_bits)
 {
@@ -309,7 +309,7 @@ static int _journal_read(save_fs_t *fs, void *out, u64 offset, u32 size)
 	return 0;
 }
 
-// Allocation table entries are indexed by block + 1. A range entry has bit 31 set in next.
+// Allocation table entries are indexed by block + 1
 static int _fat_segment(save_fs_t *fs, u32 block, u32 *length, u32 *next)
 {
 	u32 idx = block + 1;
@@ -325,7 +325,7 @@ static int _fat_segment(save_fs_t *fs, u32 block, u32 *length, u32 *next)
 	return 0;
 }
 
-// Reads from a FAT chain as one contiguous stream.
+// Reads from a FAT chain as one contiguous stream
 static int _chain_read(save_fs_t *fs, u32 start_block, void *out, u64 offset, u32 size)
 {
 	u8 *dst = out;
@@ -369,7 +369,6 @@ int save_fs_open(save_fs_t *fs, const u8 *img, u32 img_size, save_fs_sha256_t sh
 	if (img_size < SAVE_HEADER_SIZE * 2)
 		return 1;
 
-	// Header A unless its hash is off, then header B.
 	for (u32 i = 0; i < 2 && !fs->hdr; i++)
 	{
 		const u8 *hdr = img + i * SAVE_HEADER_SIZE;
@@ -398,7 +397,6 @@ int save_fs_open(save_fs_t *fs, const u8 *img, u32 img_size, save_fs_sha256_t sh
 		l->meta_map_entry_offset + (u64)fs->meta_remap_count * sizeof(save_remap_entry_t) > img_size)
 		return 3;
 
-	// The master bitmap in the header picks the level 1 copies, level 1 then picks the data copies.
 	const u8 *master = fs->hdr + (l->duplex_index == 1 ? l->duplex_master_offset_b : l->duplex_master_offset_a);
 	u8 *level1 = malloc(l->duplex_l1_size);
 	fs->duplex_data_size = l->duplex_data_size;
@@ -426,7 +424,6 @@ int save_fs_open(save_fs_t *fs, const u8 *img, u32 img_size, save_fs_sha256_t sh
 		_meta_remap_read(fs, fs->journal_map, l->journal_map_table_offset, l->journal_map_table_size))
 		return 6;
 
-	// The data IVFC has 5 levels, its last level header locates the file data.
 	fs->data_level_offset = h->data_ivfc.levels[3].logical_offset;
 
 	u64 fat_offset = l->fat_offset;
@@ -453,7 +450,6 @@ int save_fs_read_file(save_fs_t *fs, const char *name, u8 **data, u32 *size)
 	u32 table = HDR(fs)->fat_file_table_block;
 	save_list_entry_t entry;
 
-	// Entry 1 heads the used list, files hang off it through next.
 	if (_chain_read(fs, table, &entry, SAVE_LIST_ENTRY, sizeof(entry)))
 		return 1;
 

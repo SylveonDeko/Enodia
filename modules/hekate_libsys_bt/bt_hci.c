@@ -138,7 +138,6 @@ static void _bt_acl_send(bt_hci_conn_t *conn, u16 cid, const u8 *data, u32 len)
 	if (len > 64)
 		return;
 
-	// First automatically flushable packet.
 	u16 hdr = conn->handle | 0x2000;
 	pkt[0] = HCI_ACL_PKT;
 	pkt[1] = hdr & 0xFF;
@@ -180,7 +179,6 @@ static bt_hci_chan_t *_bt_chan_by_lcid(bt_hci_conn_t *conn, u16 lcid)
 static void _bt_hid_subcmd(bt_hci_conn_t *conn, u8 subcmd, u8 arg)
 {
 	static const u8 rumble_neutral[8] = { 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40 };
-	// Output report 0x01 is declared as 48 bytes, shorter reports are ignored over Bluetooth.
 	u8 out[2 + 48] = {0};
 
 	out[0] = HID_DATA_OUTPUT;
@@ -202,7 +200,6 @@ static void _bt_hid_ready_check(bt_hci_conn_t *conn)
 	if (!conn->ctrl.cfg_in || !conn->ctrl.cfg_out || !conn->intr.cfg_in || !conn->intr.cfg_out)
 		return;
 
-	// HOS does not always record what a pairing is, the controller reports it itself.
 	if (!conn->type)
 	{
 		_bt_hid_subcmd(conn, JC_SUBCMD_DEV_INFO, 0);
@@ -225,7 +222,6 @@ static void _bt_hid_input(bt_hci_conn_t *conn, const u8 *data, u32 len)
 
 	jc_bt_input(conn->type, data + 1, len - 1);
 
-	// Device info reply: firmware version, then 1 for Joy-Con (L), 2 for Joy-Con (R), 3 for a Pro Controller.
 	if (conn->hid_state == BT_HID_INFO_SENT && data[1] == JC_RPT_SUBCMD_REPLY && len > 18 && data[15] == JC_SUBCMD_DEV_INFO)
 	{
 		static const u8 dev_types[4] = { 0, JC_ID_L, JC_ID_R, JC_ID_PRO };
@@ -235,10 +231,8 @@ static void _bt_hid_input(bt_hci_conn_t *conn, const u8 *data, u32 len)
 		return;
 	}
 
-	// Once the mode switch is acknowledged, light the player LED.
 	if (conn->hid_state == BT_HID_MODE_SENT && data[1] == JC_RPT_SUBCMD_REPLY && len > 15 && data[15] == JC_SUBCMD_RPT_MODE)
 	{
-		// Both halves form one controller, so both show player 1.
 		_bt_hid_subcmd(conn, JC_SUBCMD_LEDS, 0x01);
 		conn->hid_state = BT_HID_LEDS_SENT;
 	}
@@ -263,7 +257,6 @@ static void _bt_sig_conn_req(bt_hci_conn_t *conn, u8 ident, const u8 *d)
 
 	if (!chan)
 	{
-		// PSM not supported.
 		rsp[0] = 0;
 		rsp[1] = 0;
 		rsp[4] = 0x02;
@@ -282,7 +275,6 @@ static void _bt_sig_conn_req(bt_hci_conn_t *conn, u8 ident, const u8 *d)
 	rsp[5] = 0;
 	_bt_sig_send(conn, L2CAP_CONN_RSP, ident, rsp, 8);
 
-	// Configure our direction with defaults.
 	u8 conf[4] = { scid & 0xFF, scid >> 8, 0, 0 };
 	_bt_sig_send(conn, L2CAP_CONF_REQ, ++conn->ident, conf, 4);
 }
@@ -312,7 +304,6 @@ static void _bt_l2cap_sig(bt_hci_conn_t *conn, const u8 *d, u32 len)
 			if (!chan)
 				break;
 
-			// Accept their configuration as is.
 			u8 rsp[6] = { chan->rcid & 0xFF, chan->rcid >> 8, 0, 0, 0, 0 };
 			_bt_sig_send(conn, L2CAP_CONF_RSP, ident, rsp, 6);
 			chan->cfg_in = true;
@@ -348,7 +339,6 @@ static void _bt_l2cap_sig(bt_hci_conn_t *conn, const u8 *d, u32 len)
 
 		case L2CAP_INFO_REQ:
 		{
-			// Report every information type as not supported.
 			u8 rsp[4] = { p[0], p[1], 0x01, 0x00 };
 			if (clen >= 2)
 				_bt_sig_send(conn, L2CAP_INFO_RSP, ident, rsp, 4);
@@ -385,8 +375,7 @@ static void _bt_hci_acl(const u8 *pkt, u32 len)
 		_bt_hid_input(conn, payload, l2len);
 }
 
-// The sysMMC and emuMMC can hold different keys for one controller, only the latest pairing works. A key that
-// failed is skipped until all keys of that address failed.
+// Finds a key for a controller address that has not failed yet
 static int _bt_key_find(const u8 *addr)
 {
 	for (u32 pass = 0; pass < 2; pass++)
@@ -445,16 +434,13 @@ static void _bt_hci_event(const u8 *evt, u32 len)
 		int idx = _bt_key_find(p);
 		memcpy(params, p, 6);
 
-		// A Joy-Con on the rail is wired, a wireless link keeps it from switching over.
 		if (idx >= 0 && !jc_is_attached(bt_keys[idx].type))
 		{
-			// Become master, the console is the host of the piconet.
 			params[6] = 0x00;
 			_bt_hci_send_cmd(HCI_OP_ACCEPT_CONN_REQ, params, 7);
 		}
 		else
 		{
-			// Rejected due to unacceptable BD_ADDR.
 			params[6] = 0x0F;
 			_bt_hci_send_cmd(HCI_OP_REJECT_CONN_REQ, params, 7);
 		}
@@ -485,7 +471,6 @@ static void _bt_hci_event(const u8 *evt, u32 len)
 			_bt_hci_send_cmd(HCI_OP_SET_CONN_ENCRYPT, enc, 3);
 			break;
 		}
-		// A stale key shows up as an authentication failure, the next attempt takes another key.
 		if ((p[0] == 0x05 || p[0] == 0x06) && bt_key_last >= 0)
 			bt_key_failed[bt_key_last] = true;
 		break;
@@ -520,7 +505,6 @@ static void _bt_hci_event(const u8 *evt, u32 len)
 			int idx = _bt_key_find(conn->addr);
 			conn->type = idx >= 0 ? bt_keys[idx].type : 0;
 
-			// The host secures the link, a paired controller waits for it.
 			u8 handle[2] = { p[1], p[2] };
 			_bt_hci_send_cmd(HCI_OP_AUTH_REQUESTED, handle, 2);
 			break;
@@ -565,7 +549,6 @@ static void _bt_hci_parse()
 		}
 		else
 		{
-			// Out of sync, drop a byte.
 			memmove(bt_rx, bt_rx + 1, --bt_rx_len);
 			continue;
 		}
@@ -645,12 +628,10 @@ static void _bt_init_fail()
 {
 	switch (bt_init_step)
 	{
-	// The chip keeps its speed when the change is refused.
 	case BT_INIT_BAUD_HOST:
 		bt_init_step = bt_patch ? BT_INIT_MINIDRV : BT_INIT_BD_ADDR;
 		break;
 
-	// Start over on the ROM firmware, the download leaves the chip in an unknown state.
 	case BT_INIT_MINIDRV_WAIT:
 	case BT_INIT_PATCH:
 	case BT_INIT_LAUNCH_WAIT:
@@ -672,7 +653,6 @@ static void _bt_init_patch_record()
 		return;
 	}
 
-	// Broadcom patch files are a stream of vendor commands: opcode, length and data.
 	const u8 *rec = bt_patch + bt_patch_pos;
 	u16 op  = rec[0] | (rec[1] << 8);
 	u8  len = rec[2];
@@ -690,18 +670,15 @@ static void _bt_init_patch_record()
 static void _bt_init_step()
 {
 	static const u8 page_scan = 0x02;
-	static const u8 cod[3] = { 0x08, 0x04, 0x00 }; // Console, game device.
-	static const u8 baud[6] = { 0x00, 0x00, 0xC0, 0xC6, 0x2D, 0x00 }; // 3 Mbps.
-	// Joy-Cons page in short bursts, listen 11.25 ms every 22.5 ms on both trains.
+	static const u8 cod[3] = { 0x08, 0x04, 0x00 };
+	static const u8 baud[6] = { 0x00, 0x00, 0xC0, 0xC6, 0x2D, 0x00 };
 	static const u8 scan_act[4] = { 0x24, 0x00, 0x12, 0x00 };
 	static const u8 scan_type = 0x01;
-	// Allow role switch and sniff. Joy-Cons ask for a 15 ms sniff interval and throttle without it.
 	static const u8 link_policy[2] = { 0x05, 0x00 };
 
 	switch (bt_init_step)
 	{
 	case BT_INIT_POWER:
-		// Hold the module in reset while the UART comes up.
 		gpio_write(GPIO_PORT_H, GPIO_PIN_4, GPIO_LOW);
 		uart_init(BT_UART, BT_BAUD_INIT, UART_AO_TX_HW_RX);
 		bt_rx_len = 0;
@@ -709,7 +686,6 @@ static void _bt_init_step()
 		break;
 
 	case BT_INIT_BOOT:
-		// The module boots its ROM firmware.
 		gpio_write(GPIO_PORT_H, GPIO_PIN_4, GPIO_HIGH);
 		_bt_init_delay(BT_INIT_RESET, 100);
 		break;
@@ -747,7 +723,6 @@ static void _bt_init_step()
 		break;
 
 	case BT_INIT_LAUNCHED:
-		// The patched firmware starts at the default speed.
 		_bt_patch_free();
 		bt_hci_info.patch = BT_HCI_PATCH_LOADED;
 		uart_init(BT_UART, BT_BAUD_INIT, UART_AO_TX_HW_RX);
@@ -812,13 +787,11 @@ static void _bt_init_run()
 
 static void _bt_power_on()
 {
-	// Reset and wake lines are plain GPIOs.
 	PINMUX_AUX(PINMUX_AUX_AP_WAKE_BT) = PINMUX_PULL_DOWN;
 	PINMUX_AUX(PINMUX_AUX_BT_RST)     = PINMUX_PULL_DOWN;
 	gpio_config(GPIO_PORT_H, GPIO_PIN_3 | GPIO_PIN_4, GPIO_MODE_GPIO);
 	gpio_output_enable(GPIO_PORT_H, GPIO_PIN_3 | GPIO_PIN_4, GPIO_OUTPUT_ENABLE);
 
-	// Keep the module awake. The wake line is active low.
 	gpio_write(GPIO_PORT_H, GPIO_PIN_3, GPIO_LOW);
 	gpio_write(GPIO_PORT_H, GPIO_PIN_4, GPIO_LOW);
 
@@ -838,7 +811,6 @@ int bt_hci_start(const u8 *local_addr, const bt_hci_key_t *keys, u32 count, cons
 	memset(&bt_hci_info, 0, sizeof(bt_hci_info));
 	bt_hci_info.patch = BT_HCI_PATCH_NONE;
 
-	// The ROM firmware lacks RF calibration and fixes, load the patch when available.
 	if (patch && patch_size)
 	{
 		bt_patch = malloc(patch_size);
@@ -867,7 +839,6 @@ void bt_hci_poll()
 	if (!bt_running)
 		return;
 
-	// A length of 0 would read without limit.
 	if (bt_rx_len == sizeof(bt_rx))
 		bt_rx_len = 0;
 
@@ -887,7 +858,7 @@ void bt_hci_poll()
 		if (!conn->active || conn->closing || !jc_is_attached(conn->type))
 			continue;
 
-		u8 params[3] = { conn->handle & 0xFF, conn->handle >> 8, 0x13 }; // Remote user terminated.
+		u8 params[3] = { conn->handle & 0xFF, conn->handle >> 8, 0x13 };
 		_bt_hci_send_cmd(HCI_OP_DISCONNECT, params, 3);
 		conn->closing = true;
 	}
@@ -906,7 +877,7 @@ void bt_hci_stop()
 		if (!conn->active)
 			continue;
 
-		u8 params[3] = { conn->handle & 0xFF, conn->handle >> 8, 0x15 }; // Power off.
+		u8 params[3] = { conn->handle & 0xFF, conn->handle >> 8, 0x15 };
 		_bt_hci_send_cmd(HCI_OP_DISCONNECT, params, 3);
 		pending = true;
 	}

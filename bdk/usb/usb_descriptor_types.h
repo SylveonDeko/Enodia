@@ -145,10 +145,10 @@ typedef struct _usb_ep_descr_t
 typedef struct _usb_ep_comp_descr_t
 {
 	u8  bLength;           // Length of this descriptor.
-	u8  bDescriptorType;   // SS_EP_COMPANION descriptor type (USB_DESCRIPTOR_SS_EP_COMPANION).
-	u8  bMaxBurst;         // Maximum number of packets per burst minus one.
-	u8  bmAttributes;      // Bulk: max streams. Isochronous: mult.
-	u16 wBytesPerInterval; // Total bytes per service interval. For Interrupt and Isochronous only.
+	u8  bDescriptorType;   // SS_EP_COMPANION descriptor type (USB_DESCRIPTOR_SS_EP_COMPANION)
+	u8  bMaxBurst;         // Maximum number of packets per burst minus one
+	u8  bmAttributes;      // Bulk: max streams
+	u16 wBytesPerInterval; // Total bytes per service interval
 } __attribute__((packed)) usb_ep_comp_descr_t;
 
 /* SuperSpeed endpoint descriptor with its companion */

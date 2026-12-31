@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <string>
 
-/// hekate control commands over a serial port wired to the right Joy-Con rail.
+// / hekate control commands over a serial port wired to the right Joy-Con rail
 class UartDevice : public ScsiTransport
 {
 public:

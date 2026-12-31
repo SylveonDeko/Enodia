@@ -67,7 +67,7 @@ static void _info_win_flex(lv_obj_t *win)
 	lv_obj_set_style_pad_column(win, LV_DPI / 8, 0);
 }
 
-//! Moves a column, and an optional second one, into a card. The first takes first_pct of its width.
+// Moves a column, and an optional second one, into a card
 static lv_obj_t *_info_card(lv_obj_t *first, lv_obj_t *second, int32_t first_pct, int32_t width)
 {
 	lv_obj_t *parent = lv_obj_get_parent(first);
@@ -171,7 +171,7 @@ static void _mmio_write(u32 addr, const u32 *src, u32 words)
 		*(vu32 *)(uptr)(addr + i * sizeof(u32)) = src ? src[i] : 0;
 }
 
-// Registers and ROM must be read with 32-bit accesses, so stage them in RAM first.
+// Saves a register or ROM range to a file with 32-bit reads
 static int _save_mmio_to_file(u32 addr, u32 size, const char *path)
 {
 	u32 *buf = malloc(size);
@@ -231,7 +231,6 @@ static lv_result_t _bootrom_dump_window_action(lv_obj_t * btn)
 
 static void _unlock_reserved_odm_fuses(bool lock)
 {
-	// Already running on CCPLEX EL3, so set the register directly.
 	APB_MISC(APB_MISC_PP_FUSE_READ_TZ) = lock ? 0x1F : 0;
 }
 
@@ -1486,7 +1485,6 @@ static lv_result_t _create_mbox_emmc_sandisk_report(lv_obj_t * btn)
 			//"#FF8000 Pre EOL State MLC:#     %d\n"
 			"#FF8000 Uncorrectable ECC:#     %d\n"
 			"#FF8000 Temperature Now:#       %d \xC2\xB0""C\n"
-			//"#FF8000 Temperature Min:#       %d \xC2\xB0""C\n"
 			"#FF8000 Temperature Max:#       %d \xC2\xB0""C\n"
 			"#FF8000 Health Level EUDA:#     %d%%\n"
 			//"#FF8000 Health Level SYS:#      %d%%\n"
@@ -2707,7 +2705,7 @@ failed:
 	return LV_RESULT_OK;
 }
 
-//! Appends the color as hex, drawn in itself unless it is too dark to read.
+// Appends the color as hex, drawn in itself unless it is too dark to read
 static void _jc_color_add(char *val, const u8 *rgb)
 {
 	if (MAX(MAX(rgb[0], rgb[1]), rgb[2]) < 0x60)
@@ -2730,7 +2728,6 @@ static void _controller_jc_info(char *desc, char *val, const char *name, jc_info
 	const char *type = info->type & JC_ID_HORI ? "Hori" : (info->type & JC_ID_L ? "Joy-Con (L)" : "Joy-Con (R)");
 	u32 level = MIN((u32)info->batt >> 1, 4u);
 
-	// A first byte of 0x80 or above means no serial, 0x00 and 0x20 are padding.
 	char serial[17] = {0};
 	u32 len = 0;
 	if (info->serial[0] < 0x80)
@@ -2756,7 +2753,6 @@ static void _controller_jc_info(char *desc, char *val, const char *name, jc_info
 	_jc_color_add(val, info->buttons);
 	strcat(val, "\n");
 
-	// Only Pro Controllers store grip colors, others leave them blank.
 	bool grips = memcmp(info->grip_l, "\xFF\xFF\xFF", 3) || memcmp(info->grip_r, "\xFF\xFF\xFF", 3);
 	if (grips)
 	{
@@ -2777,7 +2773,7 @@ static void _controller_jc_info(char *desc, char *val, const char *name, jc_info
 		strcat(val, "Not paired\nNone\n");
 }
 
-// Label pair inside a column, values lined up at a fixed offset. Returns the label to align the next pair under.
+// Label pair inside a column, values lined up at a fixed offset
 static void _controller_section(lv_obj_t *col, const char *desc, const char *val)
 {
 	lv_obj_t *row = nyx_cont_create(col);
@@ -2802,7 +2798,6 @@ static lv_result_t _create_window_controllers_status(lv_obj_t *btn)
 	char *desc_r = zalloc(SZ_1K), *val_r = zalloc(SZ_1K);
 	char *desc_bt = zalloc(SZ_1K), *val_bt = zalloc(SZ_1K);
 
-	// Fetch live info and the pairing records over the rails.
 	jc_info_t jc_l, jc_r;
 	jc_get_info(&jc_l, &jc_r);
 	bool l_hos = false, r_hos = false;
@@ -2849,7 +2844,6 @@ static lv_result_t _create_window_controllers_status(lv_obj_t *btn)
 			if (!conn->active)
 				continue;
 
-			// Byte 2 of a Joy-Con input report carries the power nibble.
 			u32 batt = conn->rpt_len > 2 ? conn->rpt[2] >> 4 : 0;
 			strcat(desc_bt, conn->type & JC_ID_L ? "Joy-Con (L):\n\n" : (conn->type & JC_ID_R ? "Joy-Con (R):\n\n" : "Controller:\n\n"));
 			s_printf(val_bt + strlen(val_bt), "%02X:%02X:%02X:%02X:%02X:%02X\nBattery %d/4%s%s\n",
@@ -3206,7 +3200,6 @@ void create_tab_info(lv_obj_t *parent)
 	// Create SoC Info container.
 	lv_obj_t *h1 = nyx_section_create(parent, "SoC & HW Info", (LV_HOR_RES / 9) * 4);
 
-	// Create Bootrom and Lockpick buttons.
 	lv_obj_t *row = _create_btn_row(h1);
 	_create_tab_btn(row, SYMBOL_CHIP"  Bootrom", _create_window_bootrom_info_status);
 	lv_obj_t *btn2 = _create_tab_btn(row, SYMBOL_KEY"  Lockpick", _create_mbox_lockpick);
@@ -3230,7 +3223,6 @@ void create_tab_info(lv_obj_t *parent)
 
 	_create_group_sep(h1);
 
-	// Create HW info and KFuses buttons.
 	row = _create_btn_row(h1);
 	_create_tab_btn(row, SYMBOL_CIRCUIT"  HW & Fuses", _create_window_hw_info_status);
 	_create_tab_btn(row, SYMBOL_SHUFFLE"  KFuses", _kfuse_dump_window_action);
@@ -3243,7 +3235,6 @@ void create_tab_info(lv_obj_t *parent)
 	// Create Storage & Battery Info container.
 	lv_obj_t *h2 = nyx_section_create(parent, "Storage & Battery Info", (LV_HOR_RES / 9) * 4);
 
-	// Create eMMC and microSD buttons.
 	row = _create_btn_row(h2);
 	_create_tab_btn(row, SYMBOL_CHIP"  eMMC", _create_window_emmc_info_status);
 	_create_tab_btn(row, SYMBOL_SD"  microSD", _create_window_sdcard_info_status);
@@ -3254,7 +3245,6 @@ void create_tab_info(lv_obj_t *parent)
 
 	_create_group_sep(h2);
 
-	// Create Battery and Controllers buttons.
 	row = _create_btn_row(h2);
 	_create_tab_btn(row, SYMBOL_BATTERY_FULL"  Battery", _create_window_battery_status);
 	_create_tab_btn(row, SYMBOL_KEYBOARD"  Controllers", _create_window_controllers_status);

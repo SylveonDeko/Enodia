@@ -101,7 +101,6 @@ static void _create_window_emummc()
 	lv_label_set_text_static(label_finish, "");
 	emmc_tool_gui_ctxt.label_finish = label_finish;
 
-	// Create log container.
 	lv_obj_t *h2 = lv_obj_create(win);
 	lv_obj_add_style(h2, &nyx_st.card, 0);
 	lv_obj_set_style_bg_color(h2, nyx_pal.bg_dark, 0);
