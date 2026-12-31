@@ -102,7 +102,6 @@ bool usb_hekate_action_valid(u32 action, u32 arg)
 	if (action <= UMS_ACTION_NONE || action > UMS_ACTION_RELOAD)
 		return false;
 
-	// Mariko has no RCM.
 	if (action == UMS_ACTION_REBOOT_RCM && hw_get_chip_id() == GP_HIDREV_MAJOR_T210B01)
 		return false;
 
@@ -187,35 +186,22 @@ const char *usb_hekate_charger_text(u32 limit_idx)
 	return charger_text;
 }
 
-static const u8 typec_regs[] = {
-	0x02, 0x03, 0x04, 0x06, 0x07, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D,
-	0x1E, 0x1F, 0x26, 0x27, 0x2E, 0x2F, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F
-};
-
-static char typec_text[512];
+static char typec_text[720];
 
 const char *usb_hekate_typec_text()
 {
 	u8 buf[2];
 
 	typec_text[0] = 0;
-	for (u32 i = 0; i < ARRAY_SIZE(typec_regs); i++)
+	for (u32 reg = 0; reg < 0x70; reg++)
 	{
 		buf[0] = buf[1] = 0;
-		if (!i2c_recv_buf_big(buf, 2, I2C_1, BM92T36_I2C_ADDR, typec_regs[i]))
-			s_printf(typec_text + strlen(typec_text), "%02X:%02x%02x ", typec_regs[i], buf[1], buf[0]);
+		if (!i2c_recv_buf_big(buf, 2, I2C_1, BM92T36_I2C_ADDR, reg))
+			s_printf(typec_text + strlen(typec_text), "%02X:%02x%02x ", reg, buf[1], buf[0]);
 		else
-			s_printf(typec_text + strlen(typec_text), "%02X:---- ", typec_regs[i]);
+			s_printf(typec_text + strlen(typec_text), "%02X:---- ", reg);
+		if ((reg & 7) == 7)
+			s_printf(typec_text + strlen(typec_text), "\n");
 	}
-	for (u32 reg = 0x28; reg <= 0x2B; reg += 3)
-	{
-		u8 pdo[5] = { 0 };
-		if (!i2c_recv_buf_big(pdo, 5, I2C_1, BM92T36_I2C_ADDR, reg))
-			s_printf(typec_text + strlen(typec_text), "%02X:%02x%02x%02x%02x(%d) ", reg, pdo[4], pdo[3], pdo[2], pdo[1], pdo[0]);
-		else
-			s_printf(typec_text + strlen(typec_text), "%02X:-------- ", reg);
-	}
-	s_printf(typec_text + strlen(typec_text), "\n");
-
 	return typec_text;
 }
