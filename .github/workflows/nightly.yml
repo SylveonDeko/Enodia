@@ -1,0 +1,67 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for new commits
+        id: check
+        run: |
+          last=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+          if [ "$last" = "$(git rev-parse HEAD)" ] && [ "${{ github.event_name }}" = schedule ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install toolchains
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev gcc-arm-none-eabi libnewlib-arm-none-eabi clang lld llvm
+
+      - name: Build
+        if: steps.check.outputs.skip != 'true'
+        run: make -j"$(nproc)"
+
+      - name: Package
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          ver=$(awk '/^BLVERSION_(MAJOR|MINOR|HOTFX)/ { printf "%s%s", sep, $3; sep = "." }' Versions.inc)
+          gh release download "v$ver" -R CTCaer/hekate -p 'hekate_ctcaer_*.zip' -O hekate.zip
+          zip=enodia-nightly-$(date -u +%Y%m%d)-$(git rev-parse --short HEAD).zip
+          bash .github/package.sh hekate.zip "$zip"
+          echo "zip=$zip" >> "$GITHUB_ENV"
+
+      - name: Publish
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          last=${{ steps.check.outputs.last }}
+          {
+            echo "Built from $(git rev-parse --short HEAD). Untested builds, report bugs in Issues."
+            echo
+            if [ -n "$last" ]; then
+              git log --no-merges --format='- %s' "$last..HEAD"
+            fi
+          } > notes.md
+          gh release delete nightly -y --cleanup-tag || true
+          git tag -f nightly
+          git push -f origin refs/tags/nightly
+          gh release create nightly --prerelease --verify-tag --title "Nightly $(date -u +%Y-%m-%d)" --notes-file notes.md "$zip"

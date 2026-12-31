@@ -37,6 +37,8 @@ Please report bugs here, not to hekate.
 
 Copy the `bootloader` folder from the release zip to the root of your SD card. If you're coming from hekate, merge it over what's there. Then inject `enodia.bin` instead of `hekate.bin`, or put it wherever your modchip loads its payload from.
 
+Nightly builds of main are posted as the Nightly prerelease.
+
 To have Atmosphère's reboot to payload come back to Enodia, set `updater2p=1` and boot HOS once.
 
 
