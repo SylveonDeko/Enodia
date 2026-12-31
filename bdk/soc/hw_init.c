@@ -23,6 +23,7 @@
 #include <input/joycon.h>
 #include <bt/bt.h>
 #include <display/dp.h>
+#include <power/bm92t36.h>
 #include <input/touch.h>
 #include <sec/se.h>
 #include <sec/se_t210.h>
@@ -494,6 +495,7 @@ void hw_deinit(bool keep_display)
 	bt_stop();
 	if (dp_is_enabled())
 		dp_end();
+	bm92t36_dock_end();
 	jc_deinit();
 	regulator_5v_disable(REGULATOR_5V_ALL);
 #endif

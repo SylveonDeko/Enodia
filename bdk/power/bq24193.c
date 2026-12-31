@@ -214,3 +214,28 @@ void bq24193_set_input_current_limit(u32 ma)
 	reg = (reg & ~BQ24193_INCONFIG_INLIMIT_MASK) | idx;
 	i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_InputSource, reg);
 }
+
+static u8 otg_watchdog;
+
+// VBUS boost for a USB-C device without its own power, 1.3 A limit
+void bq24193_enable_otg()
+{
+	u8 reg = bq24193_get_reg(BQ24193_ChrgTermTimer);
+	otg_watchdog = reg & BQ24193_CHRGTERM_WATCHDOG_MASK;
+	i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_ChrgTermTimer, reg & ~BQ24193_CHRGTERM_WATCHDOG_MASK);
+
+	reg = bq24193_get_reg(BQ24193_PORConfig);
+	reg &= ~BQ24193_PORCONFIG_CHGCONFIG_MASK;
+	reg |= BQ24193_PORCONFIG_CHGCONFIG_OTG_EN | BQ24193_PORCONFIG_BOOST_MASK;
+	i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_PORConfig, reg);
+}
+
+void bq24193_disable_otg()
+{
+	u8 reg = bq24193_get_reg(BQ24193_PORConfig);
+	i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_PORConfig, reg & ~BQ24193_PORCONFIG_BOOST_MASK);
+	bq24193_enable_charger();
+
+	reg = bq24193_get_reg(BQ24193_ChrgTermTimer);
+	i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_ChrgTermTimer, reg | otg_watchdog);
+}

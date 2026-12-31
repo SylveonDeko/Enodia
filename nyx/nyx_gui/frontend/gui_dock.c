@@ -24,11 +24,16 @@
 #include "gui_dock.h"
 #include "../config.h"
 
-#define DP_MAX_TRIES 10
+#define DP_MAX_TRIES   5
+#define HPD_SETTLE_MS  200
+#define HPD_LOST_POLLS 3
 
 static int dock_state = BM92T36_DOCK_NONE;
 static u32 dp_tries;
 static u32 dp_next;
+static u32 link_check;
+static u32 hpd_since;
+static u32 hpd_low;
 
 static void _dock_poll(void *param)
 {
@@ -38,43 +43,70 @@ static void _dock_poll(void *param)
 	if (state != dock_state)
 	{
 		dock_state = state;
-		dp_tries = 0;
-		dp_next = now;
+		dp_tries  = 0;
+		hpd_since = 0;
+		hpd_low   = 0;
+		dp_next   = now;
 
-		if (state != BM92T36_DOCK_DP_READY && state != BM92T36_DOCK_NEGOTIATING && dp_is_enabled())
+		if (state != BM92T36_DOCK_DP_READY)
 			dp_end();
 	}
 
 	if (state != BM92T36_DOCK_DP_READY || now < dp_next)
 		return;
 
-	dp_next = now + 1000;
+	dp_next = now + 100;
 
-	// Retrain when a running link drops.
-	if (dp_is_enabled())
+	if (dp_aux_start())
 	{
-		if (!dp_link_ok())
+		dp_next = now + 1000;
+		return;
+	}
+
+	if (!dp_hpd())
+	{
+		hpd_since = 0;
+		if (++hpd_low >= HPD_LOST_POLLS)
 		{
-			dp_end();
+			if (dp_is_enabled())
+				dp_stop();
 			dp_tries = 0;
-			dp_next = now;
 		}
 
 		return;
 	}
 
-	// Retry training up to DP_MAX_TRIES times, once per second.
-	if (dp_tries >= DP_MAX_TRIES)
+	hpd_low = 0;
+	if (!hpd_since)
+		hpd_since = now;
+
+	if (dp_is_enabled())
+	{
+		if (now >= link_check)
+		{
+			link_check = now + 1000;
+			if (!dp_link_ok())
+			{
+				dp_stop();
+				dp_tries = 0;
+			}
+		}
+
+		return;
+	}
+
+	if (now - hpd_since < HPD_SETTLE_MS || dp_tries >= DP_MAX_TRIES)
 		return;
 	dp_tries++;
 
-	// The landscape GUI buffer scans out on the TV as is.
-	dp_init(bm92t36_dock_lanes(), (void *)NYX_FB2_ADDRESS);
+	if (dp_init(bm92t36_dock_lanes(), (void *)NYX_FB2_ADDRESS))
+		dp_next = now + 1000;
+	else
+		link_check = now + 1000;
 }
 
 void nyx_dock_init()
 {
-	// T210B01 Lite has no video out over USB-C.
 	if (fuse_read_hw_type() == FUSE_NX_HW_TYPE_HOAG)
 		return;
 

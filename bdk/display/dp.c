@@ -27,11 +27,12 @@
 #include <power/max7762x.h>
 #include <soc/clock.h>
 #include <soc/hw_init.h>
+#include <soc/pinmux.h>
 #include <soc/pmc.h>
 #include <soc/t210.h>
 #include <soc/timer.h>
 
-// SOR registers, word indices.
+// SOR registers, word indices
 #define SOR_SUPER_STATE0         0x01
 #define SOR_SUPER_STATE1         0x02
 #define  SUPER_STATE_ATTACHED    BIT(3)
@@ -130,7 +131,7 @@
 #define  TPG_CHANNEL_CODING      BIT(6)
 #define  TPG_SCRAMBLER_GALIOS    (1 << 4)
 
-// DPAUX registers, word indices.
+// DPAUX registers, word indices
 #define DPAUX_INTR_AUX           0x05
 #define  INTR_AUX_DONE           BIT(3)
 #define DPAUX_AUXDATA_WRITE(x)   (0x09 + ((x) << 2))
@@ -152,7 +153,7 @@
 #define DPAUX_HYBRID_SPARE       0x4D
 #define  SPARE_PAD_POWER_DOWN    BIT(0)
 
-// DPCD addresses.
+// DPCD addresses
 #define DPCD_REV                 0x000
 #define DPCD_MAX_LINK_RATE       0x001
 #define DPCD_MAX_LANE_COUNT      0x002
@@ -171,7 +172,7 @@
 
 #define DC_B(off)  DISPLAY_B(off)
 
-// 1920x1080@60, CEA-861 timing with positive syncs.
+// 1920x1080@60, CEA-861 timing with positive syncs
 #define MODE_WIDTH     1920
 #define MODE_HEIGHT    1080
 #define MODE_PCLK_KHZ  148500
@@ -184,21 +185,21 @@
 #define MODE_HTOTAL    (MODE_WIDTH  + MODE_HFP + MODE_HSYNC + MODE_HBP)
 #define MODE_VTOTAL    (MODE_HEIGHT + MODE_VFP + MODE_VSYNC + MODE_VBP)
 
-// Window scaling step, 20.12 fixed point.
+// Window scaling step, 20.12 fixed point
 #define DDA_INC(in, out) ((((in) - 1) << 12) / ((out) - 1))
 
-// Default 6-tap horizontal filter from the TRM, 16 phases.
+// Default 6-tap horizontal filter from the TRM, 16 phases
 static const u32 win_h_filter[16] = {
 	0x00008000, 0x3E087CE1, 0x3B117AC1, 0x591B73AA, 0x57256D9A, 0x552F668B, 0x73385E8B, 0x72435583,
 	0x714C4C8B, 0x70554393, 0x715E389B, 0x71662FAA, 0x536D25BA, 0x55731BCA, 0x387A11D9, 0x3C7C08F1
 };
 
-#define DC_PIPE        1 // Display controller B.
+#define DC_PIPE        1 // Display controller B
 
-// Tegra210 output crossbar: lanes 0 and 2 swapped.
+// Tegra210 output crossbar: lanes 0 and 2 swapped
 static const u8 xbar_cfg[5] = { 2, 1, 0, 3, 4 };
 
-// Drive settings indexed [post cursor][voltage swing][pre-emphasis].
+// Drive settings indexed by post cursor, voltage swing and pre-emphasis
 static const u8 drive_current[4][4][4] = {
 	{ { 0x13, 0x19, 0x1E, 0x28 }, { 0x1E, 0x25, 0x2D }, { 0x28, 0x32 }, { 0x3C } },
 	{ { 0x12, 0x17, 0x1B, 0x25 }, { 0x1C, 0x23, 0x2A }, { 0x25, 0x2F }, { 0x39 } },
@@ -245,6 +246,8 @@ typedef struct _dp_link_t
 
 static dp_link_t link;
 static bool dp_enabled;
+static bool aux_on;
+static u32  aux_deadline;
 
 static u32  _sor_rd(u32 reg)          { return SOR1(reg << 2); }
 static void _sor_wr(u32 reg, u32 val) { SOR1(reg << 2) = val; }
@@ -269,10 +272,10 @@ static int _sor_poll(u32 reg, u32 mask, u32 value, u32 timeout_us)
 	return 0;
 }
 
-/*
- * AUX channel. Replies: 0 ack, 1 nack, 2 defer for native, 4 nack and 8 defer for I2C.
- * Returns 0 on success, 1 to retry, -1 on failure.
- */
+#define AUX_RETRY 1
+#define AUX_DEFER 2
+
+// One AUX transaction, returns 0, AUX_RETRY, AUX_DEFER or -1
 static int _aux_xfer(u32 cmd, u32 addr, u8 *buf, u32 size)
 {
 	if (size > 16)
@@ -301,8 +304,8 @@ static int _aux_xfer(u32 cmd, u32 addr, u8 *buf, u32 size)
 	u32 start = get_tmr_us();
 	while (!(_aux_rd(DPAUX_INTR_AUX) & INTR_AUX_DONE))
 	{
-		if (get_tmr_us() - start > 250000)
-			return 1;
+		if (get_tmr_us() - start > 10000)
+			return AUX_RETRY;
 		usleep(10);
 	}
 	_aux_wr(DPAUX_INTR_AUX, INTR_AUX_DONE);
@@ -311,7 +314,7 @@ static int _aux_xfer(u32 cmd, u32 addr, u8 *buf, u32 size)
 	_aux_wr(DPAUX_AUXSTAT, AUXSTAT_ERRORS);
 
 	if (stat & AUXSTAT_ERRORS)
-		return 1;
+		return AUX_RETRY;
 
 	switch ((stat >> 16) & 0xF)
 	{
@@ -319,7 +322,7 @@ static int _aux_xfer(u32 cmd, u32 addr, u8 *buf, u32 size)
 		break;
 	case 2:
 	case 8:
-		return 1;
+		return AUX_DEFER;
 	default:
 		return -1;
 	}
@@ -327,7 +330,7 @@ static int _aux_xfer(u32 cmd, u32 addr, u8 *buf, u32 size)
 	if (is_read && size)
 	{
 		if ((stat & 0xFF) != size)
-			return 1;
+			return AUX_RETRY;
 
 		for (u32 i = 0; i < size; i += 4)
 		{
@@ -340,17 +343,27 @@ static int _aux_xfer(u32 cmd, u32 addr, u8 *buf, u32 size)
 	return 0;
 }
 
+// Runs an AUX transaction, retrying defers and errors until the deadline
 static int _aux(u32 cmd, u32 addr, u8 *buf, u32 size)
 {
-	for (u32 retry = 0; retry < 32; retry++)
+	u32 defers = 0, errors = 0;
+
+	while (true)
 	{
 		int res = _aux_xfer(cmd, addr, buf, size);
 		if (res <= 0)
 			return res;
+
+		if (res == AUX_DEFER)
+			defers++;
+		else
+			errors++;
+
+		if (defers >= 32 || errors >= 7 || (aux_deadline && get_tmr_ms() > aux_deadline))
+			return -1;
+
 		usleep(500);
 	}
-
-	return -1;
 }
 
 static int _dpcd_read(u32 addr, u8 *buf, u32 size)
@@ -376,7 +389,7 @@ static int _dpcd_writeb(u32 addr, u8 val)
 	return _dpcd_write(addr, &val, 1);
 }
 
-// Partitions, rails and pads the external output needs.
+// Partitions, rails and pads the external output needs
 static int _dp_power_on()
 {
 	u32 gates = PMC(APBDEV_PMC_PWRGATE_STATUS);
@@ -386,7 +399,6 @@ static int _dp_power_on()
 
 	if (!(gates & BIT(POWER_RAIL_DISB)))
 	{
-		// Ungate with the clock running in reset, then drop the clamps.
 		CLOCK(CLK_RST_CONTROLLER_RST_DEV_L_SET) = BIT(CLK_L_DISP2);
 		CLOCK(CLK_RST_CONTROLLER_CLK_ENB_L_SET) = BIT(CLK_L_DISP2);
 		if (pmc_domain_pwrgate_set(POWER_RAIL_DISB, 1))
@@ -397,11 +409,9 @@ static int _dp_power_on()
 		CLOCK(CLK_RST_CONTROLLER_RST_DEV_L_CLR) = BIT(CLK_L_DISP2);
 	}
 
-	// DP pad and PLL supplies.
 	max7762x_regulator_set_voltage(REGULATOR_LDO8, 1050000);
 	max7762x_regulator_enable(REGULATOR_LDO8, true);
 
-	// Take the LVDS (SOR) IO pads out of deep power down.
 	PMC(APBDEV_PMC_DPD_SAMPLE) = 1;
 	PMC(APBDEV_PMC_SEL_DPD_TIM) = 0x40;
 	PMC(APBDEV_PMC_IO_DPD2_REQ) = PMC_IO_DPD_REQ_DPD_OFF | BIT(25);
@@ -427,7 +437,6 @@ static int _dp_aux_init(bool tegra_t210)
 	clock_enable_dpaux1();
 	usleep(2000);
 
-	// AUX mode: CMH 2, DRVZ 4, DRVI 0x30, input receiver on.
 	_aux_wr(DPAUX_HYBRID_PADCTL, (2 << 12) | (4 << 8) | (0x30 << 2) | BIT(1));
 	_aux_wr(DPAUX_HYBRID_SPARE, _aux_rd(DPAUX_HYBRID_SPARE) & ~SPARE_PAD_POWER_DOWN);
 	usleep(100);
@@ -453,8 +462,6 @@ static int _dp_probe(u32 max_lanes)
 	link.cr_us = (!interval || link.rev >= 0x14) ? 100 : interval;
 	link.ce_us = !interval ? 400 : interval;
 
-	// Every lane the alt mode configured, the dock converter expects them all. Lowest rate that carries 24 bpp,
-	// each 10 bit symbol carries 8 bits.
 	static const u32 rates[3] = { DP_BW_1_62, DP_BW_2_7, DP_BW_5_4 };
 	u32 need = MODE_PCLK_KHZ * 24;
 
@@ -495,7 +502,6 @@ static void _dp_dc_init(void *fb)
 	DC_B(DC_CMD_DISPLAY_COMMAND_OPTION0) = 0;
 	DC_B(DC_DISP_DISP_WIN_OPTIONS) = 0;
 
-	// Timing. The pixel clock comes straight from PLLD2.
 	DC_B(DC_DISP_DISP_CLOCK_CONTROL) = PIXEL_CLK_DIVIDER_PCD1 | SHIFT_CLK_DIVIDER(0);
 	DC_B(DC_DISP_DISP_TIMING_OPTIONS) = 0;
 	DC_B(DC_DISP_REF_TO_SYNC) = V_REF_TO_SYNC(1) | H_REF_TO_SYNC(1);
@@ -504,7 +510,6 @@ static void _dp_dc_init(void *fb)
 	DC_B(DC_DISP_FRONT_PORCH) = V_FRONT_PORCH(MODE_VFP)  | H_FRONT_PORCH(MODE_HFP);
 	DC_B(DC_DISP_ACTIVE)      = V_DISP_ACTIVE(MODE_HEIGHT) | H_DISP_ACTIVE(MODE_WIDTH);
 
-	// Window A scales the 720p landscape framebuffer up to the output mode.
 	DC_B(DC_CMD_DISPLAY_WINDOW_HEADER) = WINDOW_A_SELECT;
 	DC_B(DC_WIN_COLOR_DEPTH) = WIN_COLOR_DEPTH_B8G8R8A8;
 	DC_B(DC_WIN_POSITION) = 0;
@@ -519,7 +524,6 @@ static void _dp_dc_init(void *fb)
 	DC_B(DC_WINBUF_START_ADDR) = (u32)(uptr)fb;
 	DC_B(DC_WINBUF_ADDR_H_OFFSET) = 0;
 	DC_B(DC_WINBUF_ADDR_V_OFFSET) = 0;
-	// Filter the upscale, plain DDA repeats every other pixel at 1.5x. The vertical 2-tap filter is linear.
 	for (u32 i = 0; i < 16; i++)
 	{
 		DC_B(DC_WINC_H_FILTER_P(i)) = win_h_filter[i];
@@ -539,7 +543,6 @@ static int _dp_power_lanes(u32 lanes)
 	if (_sor_poll(SOR_LANE_SEQ_CTL, LANE_SEQ_TRIGGER, 0, 250000))
 		return 1;
 
-	// The PD_TXD bits enable a lane when set.
 	u32 used = 0;
 	for (u32 i = 0; i < lanes; i++)
 		used |= PADCTL_PD_TXD(i);
@@ -548,7 +551,6 @@ static int _dp_power_lanes(u32 lanes)
 	if (_sor_poll(SOR_LANE_SEQ_CTL, LANE_SEQ_TRIGGER, 0, 250000))
 		return 1;
 
-	// Pre-charge the used lanes.
 	u32 cm = 0;
 	for (u32 i = 0; i < lanes; i++)
 		cm |= PADCTL_CM_TXD(i);
@@ -614,7 +616,6 @@ static int _dp_apply_training()
 	if (_dpcd_write(DPCD_TRAINING_LANE0_SET, set, link.lanes))
 		return 1;
 
-	// Scrambling stays off while a training pattern is on.
 	return _dpcd_writeb(DPCD_TRAINING_PATTERN, link.pattern ? (link.pattern | BIT(5)) : 0);
 }
 
@@ -635,13 +636,12 @@ static void _dp_take_adjustments(const u8 *status)
 		link.vs[i] = req & 3;
 		link.pe[i] = (req >> 2) & 3;
 
-		// Swing plus pre-emphasis is limited to level 3.
 		if (link.vs[i] + link.pe[i] > 3)
 			link.pe[i] = 3 - link.vs[i];
 	}
 }
 
-// Full training: clock recovery with pattern 1, then equalization with 2 or 3.
+// Full training: clock recovery with pattern 1, then equalization with 2 or 3
 static int _dp_train()
 {
 	while (true)
@@ -725,7 +725,7 @@ static void _dp_term_calibrate()
 	_sor_rmw(SOR_DP_PADCTL0, 0, PADCTL_PAD_CAL_PD);
 }
 
-// Transfer unit size and blanking symbols.
+// Transfer unit size and blanking symbols
 static void _dp_apply_config()
 {
 	const u64 f = 100000;
@@ -812,7 +812,6 @@ static void _dp_apply_config()
 	vblank -= 36 / link.lanes + 4;
 
 	_sor_rmw(SOR_DP_LINKCTL0, LINKCTL_TU_SIZE_MASK, LINKCTL_TU_SIZE(best_tu));
-	// Keep the reset defaults in the upper bits, only touch these fields.
 	_sor_rmw(SOR_DP_CONFIG0, CONFIG_WATERMARK(0x3F) | CONFIG_ACTIVE_COUNT(0x7F) | CONFIG_ACTIVE_FRAC(0xF) | CONFIG_ACTIVE_SYM_POL,
 		CONFIG_WATERMARK(watermark) | CONFIG_ACTIVE_COUNT(best_count) | CONFIG_ACTIVE_FRAC(best_frac) |
 		(best_pol ? CONFIG_ACTIVE_SYM_POL : 0) | CONFIG_ACTIVE_SYM_EN | CONFIG_DISPARITY_NEG);
@@ -844,23 +843,46 @@ static void _sor_update(u32 reg)
 	_sor_wr(reg, 0);
 }
 
+int dp_aux_start()
+{
+	if (aux_on)
+		return 0;
+
+	PINMUX_AUX(PINMUX_AUX_HDMI_INT_DP_HPD) = PINMUX_INPUT_ENABLE | PINMUX_TRISTATE;
+
+	if (_dp_power_on() || _dp_aux_init(hw_get_chip_id() == GP_HIDREV_MAJOR_T210))
+	{
+		dp_end();
+		return 1;
+	}
+
+	aux_on = true;
+
+	return 0;
+}
+
+bool dp_hpd()
+{
+	return aux_on && (_aux_rd(DPAUX_AUXSTAT) & AUXSTAT_HPD);
+}
+
 int dp_init(u32 max_lanes, void *fb)
 {
 	bool tegra_t210 = hw_get_chip_id() == GP_HIDREV_MAJOR_T210;
 
-	if (_dp_power_on() || _dp_aux_init(tegra_t210))
-		goto error;
+	if (dp_aux_start())
+		return 1;
+
+	aux_deadline = get_tmr_ms() + 500;
 
 	if (_dp_probe(max_lanes))
 		goto error;
 
-	// Pixel clock on PLLD2: 38.4 * (23 + 1/2 - 2432/8192) / 6 = 148.5 MHz.
 	if (clock_enable_plld2(23, 5, 0xF680, tegra_t210))
 		goto error;
 	clock_enable_disp2();
 	_dp_dc_init(fb);
 
-	// SOR1 starts on the safe clock.
 	clock_enable_sor1();
 	usleep(2000);
 
@@ -884,13 +906,11 @@ int dp_init(u32 max_lanes, void *fb)
 	_sor_wr(SOR_XBAR_POL, 0);
 	_sor_wr(SOR_XBAR_CTRL, xbar);
 
-	// Move SOR1 to its pad clock, then feed it the pixel clock from PLLD2.
 	CLOCK(CLK_RST_CONTROLLER_CLK_ENB_X_CLR) = BIT(CLK_X_SOR1);
 	CLOCK(CLK_RST_CONTROLLER_CLK_SOURCE_SOR1) = (CLOCK(CLK_RST_CONTROLLER_CLK_SOURCE_SOR1) & ~(3 << 14)) | (1 << 14);
 	CLOCK(CLK_RST_CONTROLLER_CLK_ENB_X_SET) = BIT(CLK_X_SOR1);
 	CLOCK(CLK_RST_CONTROLLER_CLK_SOURCE_SOR1) = (5 << 29) | (1 << 14);
 
-	// Program the crossbar and charge pump again now that SOR1 runs on its pad clock.
 	if (_sor_rd(SOR_XBAR_CTRL) != xbar || ((_sor_rd(SOR_PLL0) >> 24) & 0xF) != 1)
 	{
 		_sor_rmw(SOR_PLL0, PLL0_ICHPMP_MASK | PLL0_VCOCAP_MASK, PLL0_ICHPMP(1) | PLL0_VCOCAP(3) | PLL0_RESISTOR_EXT);
@@ -932,12 +952,14 @@ int dp_init(u32 max_lanes, void *fb)
 	if (_sor_poll(SOR_TEST, TEST_HEAD_MODE_MASK, TEST_HEAD_MODE_AWAKE, 250000))
 		goto error;
 
+	aux_deadline = 0;
 	dp_enabled = true;
 
 	return 0;
 
 error:
-	dp_end();
+	aux_deadline = 0;
+	dp_stop();
 
 	return 1;
 }
@@ -953,11 +975,10 @@ void dp_set_framebuffer(void *fb)
 	DC_B(DC_CMD_STATE_CONTROL) = GENERAL_ACT_REQ | WIN_A_ACT_REQ;
 }
 
-void dp_end()
+void dp_stop()
 {
 	dp_enabled = false;
 
-	// Stop scanout before the clocks go away.
 	if (CLOCK(CLK_RST_CONTROLLER_CLK_OUT_ENB_L) & BIT(CLK_L_DISP2))
 	{
 		DC_B(DC_DISP_DISP_WIN_OPTIONS) = 0;
@@ -969,14 +990,21 @@ void dp_end()
 	if (CLOCK(CLK_RST_CONTROLLER_CLK_OUT_ENB_X) & BIT(CLK_X_SOR1))
 		_sor_rmw(SOR_DP_PADCTL0, PADCTL_PD_TXD_ALL | PADCTL_TX_PU_ENABLE, 0);
 
+	clock_disable_sor1();
+	clock_disable_disp2();
+	clock_disable_plld2();
+}
+
+void dp_end()
+{
+	dp_stop();
+
 	if (CLOCK(CLK_RST_CONTROLLER_CLK_OUT_ENB_Y) & BIT(CLK_Y_DPAUX1))
 		_aux_wr(DPAUX_HYBRID_SPARE, _aux_rd(DPAUX_HYBRID_SPARE) | SPARE_PAD_POWER_DOWN);
 
-	clock_disable_sor1();
-	clock_disable_disp2();
 	clock_disable_dpaux1();
-	clock_disable_plld2();
 	clock_disable_plldp();
+	aux_on = false;
 }
 
 bool dp_is_enabled()
@@ -984,11 +1012,17 @@ bool dp_is_enabled()
 	return dp_enabled;
 }
 
-// Checks every lane for clock recovery, equalization, symbol lock and interlane alignment.
+// Clock recovery, equalization and symbol lock on every lane, plus interlane alignment
 bool dp_link_ok()
 {
 	u8 status[3];
-	if (!dp_enabled || _dpcd_read(DPCD_LANE0_1_STATUS, status, sizeof(status)))
+	if (!dp_enabled)
+		return false;
+
+	aux_deadline = get_tmr_ms() + 50;
+	int res = _dpcd_read(DPCD_LANE0_1_STATUS, status, sizeof(status));
+	aux_deadline = 0;
+	if (res)
 		return false;
 
 	return _dp_lanes_ok(status, BIT(0) | BIT(1) | BIT(2)) && (status[2] & BIT(0));

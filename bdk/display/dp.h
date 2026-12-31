@@ -22,9 +22,13 @@
 #define DP_WIDTH  1280
 #define DP_HEIGHT 720
 
-// External DisplayPort output on SOR1, driven by display controller B.
+// External DisplayPort output on SOR1, driven by display controller B
+// The AUX channel stays up between links
+int  dp_aux_start();
+bool dp_hpd();
 int  dp_init(u32 max_lanes, void *fb);
 void dp_set_framebuffer(void *fb);
+void dp_stop();
 void dp_end();
 bool dp_is_enabled();
 bool dp_link_ok();

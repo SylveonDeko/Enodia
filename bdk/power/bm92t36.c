@@ -20,7 +20,8 @@
 #include <string.h>
 
 #include "bm92t36.h"
-#include "bq24193.h"
+#include <power/bq24193.h>
+#include <soc/fuse.h>
 #include <soc/gpio.h>
 #include <soc/i2c.h>
 #include <soc/pinmux.h>
@@ -146,12 +147,16 @@ void bm92t36_get_source_info(bool *inserted, usb_pd_objects_t *usb_pd)
 #define ALERT_CMD_DONE      BIT(2)
 #define ALERT_VDM_RECEIVED  BIT(11)
 #define ALERT_CONTRACT      BIT(12)
+#define ALERT_SRC_PLUGIN    BIT(13)
 
 #define STATUS1_LAST_CMD(s) (((s) >> 4) & 7)
 #define STATUS1_DATA_ROLE(s) (((s) >> 8) & 3)
 #define STATUS1_ROLE_DFP    2
 #define STATUS1_VSAFE       BIT(10)
+#define STATUS1_SRC_MODE    BIT(12)
 #define STATUS1_SPDSNK      BIT(14)
+
+#define STATUS2_OTG_INSERT  BIT(13)
 
 #define DP_STATUS_EN        BIT(15)
 
@@ -168,10 +173,19 @@ void bm92t36_get_source_info(bool *inserted, usb_pd_objects_t *usb_pd)
 #define CMD_DP_CFG_HPD      0x3636
 #define CMD_DP_EXIT         0x3B3B
 
+#define VDO_DP_UFP_D        BIT(0)
 #define VDO_DP_U_UFP_D      BIT(1)
 #define VDO_DP_SUPPORT      BIT(2)
 #define VDO_DP_PIN_C        BIT(2)
 #define VDO_DP_PIN_D        BIT(3)
+#define VDO_DP_RECEPTACLE   BIT(6)
+
+#define VDM_ACK             0x40
+#define VDM_CMD_DISC_SVID   0x02
+#define VDM_CMD_DISC_MODE   0x03
+#define SVID_DP             0xFF01
+
+#define PDO_INFO_USB_COMM   BIT(6)
 
 #define VID_NINTENDO        0x057E
 #define PID_NIN_DOCK        0x2003
@@ -232,12 +246,17 @@ enum
 {
 	DOCK_IDLE,
 	DOCK_RESET_WAIT,
+	DOCK_SRC_WAIT,
 	DOCK_RDO,
 	DOCK_PS_RDY,
 	DOCK_DR_SWAP,
 	DOCK_DISC_ID,
 	DOCK_DISC_ID_ACCEPT,
 	DOCK_DISC_ID_READ,
+	DOCK_DISC_SVID,
+	DOCK_DISC_SVID_READ,
+	DOCK_DISC_MODE,
+	DOCK_DISC_MODE_READ,
 	DOCK_NIN_MODE,
 	DOCK_NIN_MODE_ACCEPT,
 	DOCK_NIN_MODE_READ,
@@ -265,6 +284,8 @@ static struct
 	u16  alerts;
 	bool reset_done;
 	u32  insert_time;
+	bool generic;
+	bool sourcing;
 	bool silent;
 	bool negotiated;
 	bool restore_cfg;
@@ -272,17 +293,20 @@ static struct
 	bool alert_ready;
 	u32  next_check;
 	u32  hub_retries;
+	u32  fail_since;
 	u32  retry_at;
 	u32  lanes;
 } dock;
 
-static const u8 vdm_discover_id[]  = { OUTGOING_VDM_REG, 4, 0x01, 0x80, 0x00, 0xFF };
-static const u8 vdm_enter_nin[]    = { OUTGOING_VDM_REG, 4, 0x04, 0x81, 0x7E, 0x05 };
+static const u8 vdm_discover_id[]   = { OUTGOING_VDM_REG, 4, 0x01, 0x80, 0x00, 0xFF };
+static const u8 vdm_enter_nin[]     = { OUTGOING_VDM_REG, 4, 0x04, 0x81, 0x7E, 0x05 };
+static const u8 vdm_discover_svid[] = { OUTGOING_VDM_REG, 4, 0x02, 0x80, 0x00, 0xFF };
+static const u8 vdm_discover_dp[]   = { OUTGOING_VDM_REG, 4, 0x03, 0x80, 0x01, 0xFF };
 
-// Nintendo dock commands: request, unstructured, Nintendo SVID, then read or write, host, command and arguments.
+// Nintendo dock commands: request, unstructured, Nintendo SVID, then read or write, host, command and arguments
 static const u8 vdm_nd_query[]  = { OUTGOING_VDM_REG, 8, 0x00, 0x00, 0x7E, 0x05, 0, 1, VDM_NCMD_DEVICE_STATE, 0 };
 static const u8 vdm_nd_hub_on[] = { OUTGOING_VDM_REG, 8, 0x00, 0x00, 0x7E, 0x05, 1, 1, VDM_NCMD_HUB_CONTROL, 0 };
-// LED on: fade 64, no off or on time, duty 128.
+// LED on: fade 64, no off or on time, duty 128
 static const u8 vdm_nd_led_on[] = { OUTGOING_VDM_REG, 12, 0x00, 0x00, 0x7E, 0x05, 1, 1, VDM_NCMD_LED_CONTROL, 0, 64, 0, 0, 128 };
 
 static u16 _bm92t36_read16(u32 reg)
@@ -318,7 +342,13 @@ static void _dock_wait(u32 next, u32 mask, u32 timeout_ms)
 	dock.deadline  = get_tmr_ms() + timeout_ms;
 }
 
-static u32 _dock_read_source(bool *is_dock)
+// Ends the attempt as no dock for generic devices, failed for the Nintendo dock
+static void _dock_fail()
+{
+	dock.state = dock.generic ? DOCK_NOT_DOCK : DOCK_FAILED;
+}
+
+static u32 _dock_read_source(bool *is_dock, bool *usb_comm)
 {
 	u8 buf[29];
 	pd_object_t pdos[7];
@@ -328,7 +358,8 @@ static u32 _dock_read_source(bool *is_dock)
 
 	u32 count = buf[0] / sizeof(pd_object_t);
 
-	*is_dock = count == 2 && pdos[1].type == PDO_TYPE_FIXED && pdos[1].volt * 50 == 15000;
+	*is_dock  = count == 2 && pdos[1].type == PDO_TYPE_FIXED && pdos[1].volt * 50 == 15000;
+	*usb_comm = count && (pdos[0].info & PDO_INFO_USB_COMM);
 
 	return count;
 }
@@ -357,27 +388,34 @@ static void _dock_send_vdm(const u8 *vdm, u32 size)
 	_bm92t36_cmd(CMD_SEND_VDM);
 }
 
+static void _dock_discover_id()
+{
+	dock.negotiated = true;
+	_dock_send_vdm(vdm_discover_id, sizeof(vdm_discover_id));
+	_dock_wait(DOCK_DISC_ID, ALERT_VDM_RECEIVED, 1000);
+}
+
 static void _dock_dp_config()
 {
 	u8 caps[5];
 	_bm92t36_read_reg(caps, sizeof(caps), INCOMING_VDM_REG);
 
-	u8 pin = 0;	// The dock reports a plug but uses the receptacle pin assignment. Prefer 4 lanes.
-
-	if (caps[3] & VDO_DP_PIN_C)
-		pin = VDO_DP_PIN_C;
-	else if (caps[3] & VDO_DP_PIN_D)
-		pin = VDO_DP_PIN_D;
+	bool four = fuse_read_hw_type() == FUSE_NX_HW_TYPE_AULA;
+	u8 pins   = (!dock.generic || (caps[1] & VDO_DP_RECEPTACLE)) ? caps[3] : caps[2];
+	u8 first  = four ? VDO_DP_PIN_C : VDO_DP_PIN_D;
+	u8 second = four ? VDO_DP_PIN_D : VDO_DP_PIN_C;
+	u8 pin = (pins & first) ? first : ((pins & second) ? second : 0);
 
 	if (caps[0] != 4 || !pin)
 	{
-		dock.state = DOCK_FAILED;
+		_dock_fail();
 		return;
 	}
 
-	dock.lanes = pin == VDO_DP_PIN_C ? 4 : 2;
+	dock.lanes = (pin == VDO_DP_PIN_C && four) ? 4 : 2;
 
-	u8 cfg[6] = { OUTGOING_VDM_REG, 4, VDO_DP_SUPPORT | VDO_DP_U_UFP_D, 0x00, pin, 0x00 };
+	u8 cfg[6] = { OUTGOING_VDM_REG, 4, VDO_DP_SUPPORT | VDO_DP_U_UFP_D,
+		dock.generic ? pin : 0x00, dock.generic ? 0x00 : pin, 0x00 };
 	_bm92t36_write(cfg, sizeof(cfg));
 
 	_bm92t36_cmd(CMD_DP_CFG_HPD);
@@ -413,6 +451,18 @@ static void _dock_reset()
 	dock.state       = DOCK_RESET_WAIT;
 }
 
+// Resets the controller once if DP mode is still on
+static bool _dock_reset_if_dp_on()
+{
+	if (dock.reset_done || !(_bm92t36_read16(DP_STATUS_REG) & DP_STATUS_EN))
+		return false;
+
+	_dock_reset();
+	dock.restore_cfg = true;
+
+	return true;
+}
+
 static void _dock_restore_config()
 {
 	_bm92t36_read16(ALERT_STATUS_REG);
@@ -424,7 +474,6 @@ static int _dock_result()
 {
 	switch (dock.state)
 	{
-	// DP comes up as soon as it is configured, the Nintendo dock setup goes on in parallel.
 	case DOCK_ND_QUERY:
 	case DOCK_ND_QUERY_READ:
 	case DOCK_ND_LED:
@@ -457,8 +506,6 @@ int bm92t36_dock_poll()
 		dock.alert_ready = true;
 	}
 
-	// Talk to the controller only when it raises ALERT or a step is due. Reads while it is busy with a command
-	// get NACKed. A slow fallback check covers a missed alert.
 	bool alert = !gpio_read(GPIO_PORT_K, GPIO_PIN_4);
 	bool idle = dock.state == DOCK_IDLE || dock.state == DOCK_READY || dock.state == DOCK_NOT_DOCK || dock.state == DOCK_FAILED;
 	bool due = dock.wait_mask ? now >= dock.deadline : (!idle && now >= dock.not_before);
@@ -469,9 +516,10 @@ int bm92t36_dock_poll()
 	u8 buf[2];
 	if (_bm92t36_read_reg(buf, 2, STATUS1_REG))
 	{
-		// The controller NACKs while busy. Keep a running negotiation until it answers or a waiting step times out.
-		if (!dock.silent && dock.state != DOCK_IDLE && !(dock.wait_mask && now >= dock.deadline))
-			return _dock_result();
+		if (!dock.fail_since)
+			dock.fail_since = now;
+		if (!dock.silent && now - dock.fail_since < 1000)
+			return dock.state == DOCK_IDLE ? BM92T36_DOCK_NONE : _dock_result();
 
 		dock.silent = true;
 		dock.retry_at = now + 1000;
@@ -482,6 +530,7 @@ int bm92t36_dock_poll()
 		return BM92T36_DOCK_NONE;
 	}
 
+	dock.fail_since = 0;
 	dock.silent = false;
 	u16 status1 = buf[0] | (buf[1] << 8);
 	_input_limit_update(status1);
@@ -490,7 +539,12 @@ int bm92t36_dock_poll()
 
 	if (!(status1 & STATUS1_INSERT) && dock.state != DOCK_RESET_WAIT)
 	{
-		// The dock session left the controller as host with DP mode and a 15 V request.
+		if (dock.sourcing)
+		{
+			bq24193_disable_otg();
+			dock.sourcing = false;
+		}
+
 		if (dock.negotiated)
 		{
 			_dock_reset();
@@ -498,7 +552,7 @@ int bm92t36_dock_poll()
 		}
 
 		dock.state = DOCK_IDLE;
-		// A reset reports the port unplugged for a moment, keep it counted.
+		dock.generic = false;
 		if (now - dock.reset_time > 3000)
 			dock.reset_done = false;
 		dock.insert_time = 0;
@@ -510,7 +564,6 @@ int bm92t36_dock_poll()
 	if (now < dock.not_before)
 		return _dock_result();
 
-	// Waiting states advance once their alert arrives.
 	if (dock.wait_mask)
 	{
 		if (!(dock.alerts & dock.wait_mask))
@@ -519,9 +572,9 @@ int bm92t36_dock_poll()
 				return _dock_result();
 
 			dock.wait_mask = 0;
-			dock.state = DOCK_FAILED;
+			_dock_fail();
 
-			return BM92T36_DOCK_FAILED;
+			return _dock_result();
 		}
 
 		dock.wait_mask = 0;
@@ -534,23 +587,62 @@ int bm92t36_dock_poll()
 		if (!dock.insert_time)
 			dock.insert_time = now;
 
-		// Source capabilities show up with the first contract alert or the sink flag.
-		bool is_dock = false;
-		u32 pdos = ((status1 & STATUS1_SPDSNK) || (dock.alerts & ALERT_CONTRACT)) ? _dock_read_source(&is_dock) : 0;
+		if ((status1 & STATUS1_SRC_MODE) && (_bm92t36_read16(STATUS2_REG) & STATUS2_OTG_INSERT))
+		{
+			if (_dock_reset_if_dp_on())
+				break;
+
+			if (!dock.sourcing)
+			{
+				bq24193_enable_otg();
+				dock.sourcing = true;
+			}
+
+			dock.generic = true;
+			dock.negotiated = true;
+			_dock_wait(DOCK_SRC_WAIT, ALERT_SRC_PLUGIN | ALERT_CONTRACT, 3000);
+			break;
+		}
+
+		bool is_dock = false, usb_comm = false;
+		u32 pdos = ((status1 & STATUS1_SPDSNK) || (dock.alerts & ALERT_CONTRACT)) ? _dock_read_source(&is_dock, &usb_comm) : 0;
 		if (!pdos && now - dock.insert_time < 3000)
 			break;
 
-		// Leave other sources alone, a PC link must not be renegotiated.
 		if (!is_dock)
 		{
-			// 5 V is there but the sink switch stays open, so nothing charges.
 			if ((status1 & STATUS1_VSAFE) && !(status1 & STATUS1_SPDSNK) && !dock.reset_done)
 			{
 				_dock_reset();
 				break;
 			}
 
-			dock.state = DOCK_NOT_DOCK;
+			if (!pdos || now - dock.insert_time < 1500)
+			{
+				if (!pdos)
+					dock.state = DOCK_NOT_DOCK;
+				break;
+			}
+
+			if (_dock_reset_if_dp_on())
+				break;
+
+			dock.generic = true;
+			if (STATUS1_DATA_ROLE(status1) == STATUS1_ROLE_DFP)
+			{
+				_dock_discover_id();
+				break;
+			}
+
+			if (usb_comm)
+			{
+				dock.state = DOCK_NOT_DOCK;
+				break;
+			}
+
+			dock.negotiated = true;
+			_bm92t36_cmd(CMD_DR_SWAP);
+			_dock_wait(DOCK_DR_SWAP, ALERT_CMD_DONE, 1000);
 			break;
 		}
 
@@ -581,21 +673,32 @@ int bm92t36_dock_poll()
 		_dock_wait(DOCK_DR_SWAP, ALERT_CMD_DONE, 1000);
 		break;
 
-	case DOCK_DR_SWAP:
-		if (STATUS1_LAST_CMD(status1) || STATUS1_DATA_ROLE(status1) != STATUS1_ROLE_DFP)
+	case DOCK_SRC_WAIT:
+		if (STATUS1_DATA_ROLE(status1) != STATUS1_ROLE_DFP)
 		{
-			dock.state = DOCK_FAILED;
+			_dock_fail();
 			break;
 		}
 
-		_dock_send_vdm(vdm_discover_id, sizeof(vdm_discover_id));
-		_dock_wait(DOCK_DISC_ID, ALERT_VDM_RECEIVED, 1000);
+		_dock_discover_id();
+		break;
+
+	case DOCK_DR_SWAP:
+		if (STATUS1_LAST_CMD(status1) || STATUS1_DATA_ROLE(status1) != STATUS1_ROLE_DFP)
+		{
+			_dock_fail();
+			break;
+		}
+
+		_dock_discover_id();
 		break;
 
 	case DOCK_DISC_ID:
+	case DOCK_DISC_SVID:
+	case DOCK_DISC_MODE:
 	case DOCK_NIN_MODE:
 		_bm92t36_cmd(CMD_ACCEPT_VDM);
-		_dock_wait(dock.state == DOCK_DISC_ID ? DOCK_DISC_ID_READ : DOCK_NIN_MODE_READ, ALERT_CMD_DONE, 1000);
+		_dock_wait(dock.state == DOCK_NIN_MODE ? DOCK_NIN_MODE_READ : dock.state + 1, ALERT_CMD_DONE, 1000);
 		break;
 
 	case DOCK_DISC_ID_READ:
@@ -606,14 +709,59 @@ int bm92t36_dock_poll()
 		u32 id_header = vdm[5]  | (vdm[6]  << 8) | (vdm[7]  << 16) | ((u32)vdm[8]  << 24);
 		u32 product   = vdm[13] | (vdm[14] << 8) | (vdm[15] << 16) | ((u32)vdm[16] << 24);
 
-		if (((id_header >> 27) & 7) != IDH_PTYPE_AMA || (id_header & 0xFFFF) != VID_NINTENDO || (product >> 16) != PID_NIN_DOCK)
+		if (((id_header >> 27) & 7) == IDH_PTYPE_AMA && (id_header & 0xFFFF) == VID_NINTENDO && (product >> 16) == PID_NIN_DOCK)
 		{
-			dock.state = DOCK_FAILED;
+			dock.generic = false;
+			_dock_send_vdm(vdm_enter_nin, sizeof(vdm_enter_nin));
+			_dock_wait(DOCK_NIN_MODE, ALERT_VDM_RECEIVED, 1000);
 			break;
 		}
 
-		_dock_send_vdm(vdm_enter_nin, sizeof(vdm_enter_nin));
-		_dock_wait(DOCK_NIN_MODE, ALERT_VDM_RECEIVED, 1000);
+		dock.generic = true;
+		_dock_send_vdm(vdm_discover_svid, sizeof(vdm_discover_svid));
+		_dock_wait(DOCK_DISC_SVID, ALERT_VDM_RECEIVED, 1000);
+		break;
+	}
+
+	case DOCK_DISC_SVID_READ:
+	{
+		u8 vdm[29];
+		_bm92t36_read_reg(vdm, sizeof(vdm), INCOMING_VDM_REG);
+
+		bool has_dp = false;
+		if (vdm[1] == (VDM_ACK | VDM_CMD_DISC_SVID) && vdm[0] > 4 && vdm[0] <= 28)
+			for (u32 i = 5; i + 1 < (u32)vdm[0] + 1; i += 2)
+				if ((vdm[i] | (vdm[i + 1] << 8)) == SVID_DP)
+					has_dp = true;
+
+		if (!has_dp)
+		{
+			dock.state = DOCK_NOT_DOCK;
+			break;
+		}
+
+		_dock_send_vdm(vdm_discover_dp, sizeof(vdm_discover_dp));
+		_dock_wait(DOCK_DISC_MODE, ALERT_VDM_RECEIVED, 1000);
+		break;
+	}
+
+	case DOCK_DISC_MODE_READ:
+	{
+		u8 vdm[29];
+		_bm92t36_read_reg(vdm, sizeof(vdm), INCOMING_VDM_REG);
+
+		bool ufp_d = vdm[0] > 4 && vdm[1] == (VDM_ACK | VDM_CMD_DISC_MODE) && vdm[2] == 0x80 &&
+			vdm[3] == (SVID_DP & 0xFF) && vdm[4] == (SVID_DP >> 8) &&
+			(vdm[5] & VDO_DP_UFP_D) && (vdm[5] & VDO_DP_SUPPORT);
+
+		if (!ufp_d)
+		{
+			dock.state = DOCK_NOT_DOCK;
+			break;
+		}
+
+		_bm92t36_cmd(CMD_DP_ENTER_MODE);
+		_dock_wait(DOCK_DP_ENTER, ALERT_CMD_DONE, 1000);
 		break;
 	}
 
@@ -640,7 +788,13 @@ int bm92t36_dock_poll()
 	case DOCK_DP_CFG_DONE:
 		if (STATUS1_LAST_CMD(status1))
 		{
-			dock.state = DOCK_FAILED;
+			_dock_fail();
+			break;
+		}
+
+		if (dock.generic)
+		{
+			dock.state = DOCK_READY;
 			break;
 		}
 
@@ -648,7 +802,6 @@ int bm92t36_dock_poll()
 		_dock_wait(DOCK_ND_QUERY, ALERT_VDM_RECEIVED, 1000);
 		break;
 
-	// The dock powers its hub and video path only after this setup, the LED turning on shows it took it.
 	case DOCK_ND_QUERY:
 	case DOCK_ND_LED:
 	case DOCK_ND_HUB:
@@ -668,7 +821,6 @@ int bm92t36_dock_poll()
 
 	case DOCK_ND_LED_READ:
 		dock.hub_retries = 10;
-		// The hub needs time to power up.
 		dock.state = DOCK_ND_HUB_SEND;
 		dock.not_before = now + 500;
 		break;
@@ -705,4 +857,13 @@ int bm92t36_dock_poll()
 u32 bm92t36_dock_lanes()
 {
 	return dock.lanes;
+}
+
+void bm92t36_dock_end()
+{
+	if (dock.sourcing)
+	{
+		bq24193_disable_otg();
+		dock.sourcing = false;
+	}
 }
