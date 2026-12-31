@@ -22,8 +22,6 @@
 
 #include <libs/lvgl/lvgl.h>
 
-#define HEKATE_LOGO
-
 const u8 touch_cursor_map[] = {
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -399,29 +397,5 @@ const lv_image_dsc_t touch_cursor = {
 	.data_size = 1089 * 4,
 	.data = touch_cursor_map,
 };
-
-#ifdef HEKATE_LOGO
-
-const lv_image_dsc_t hekate_logo = {
-	.header.magic = LV_IMAGE_HEADER_MAGIC,
-	.header.cf = LV_COLOR_FORMAT_ARGB8888,
-	.header.w = 193,
-	.header.h = 76,
-	.header.stride = 193 * 4,
-	.data_size = 14668 * 4,
-	.data = (const uint8_t *)(NYX_RES_ADDR + 0x1D900),
-};
-
-const lv_image_dsc_t ctcaer_logo = {
-	.header.magic = LV_IMAGE_HEADER_MAGIC,
-	.header.cf = LV_COLOR_FORMAT_ARGB8888,
-	.header.w = 147,
-	.header.h = 76,
-	.header.stride = 147 * 4,
-	.data_size = 11172 * 4,
-	.data = (const uint8_t *)(NYX_RES_ADDR + 0x2BF00),
-};
-
-#endif
 
 #endif

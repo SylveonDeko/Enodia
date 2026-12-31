@@ -51,14 +51,13 @@ To have Atmosphère's reboot to payload come back to Enodia, set `updater2p=1` a
 |  \|__ nyx.ini            | Nyx GUI configuration                                                 |
 |  \|__ patches.ini        | Add external patches. Can be skipped. A template can be found [here](./res/patches_template.ini) |
 | bootloader/enodia/       | Enodia's own binaries. !Important!                                    |
-|  \|__ bcm4356.hcd        | Bluetooth chip firmware patch.                                        |
+|  \|__ bcm4356.hcd        | Bluetooth chip firmware patch. User provided.                         |
 |  \|__ bluetooth.bin      | Saved controller pairings. Created by Nyx.                            |
 |  \|__ libsys_bt.bso      | Bluetooth module.                                                     |
 |  \|__ libsys_bt64.bso    | Bluetooth module for the 64-bit Nyx.                                  |
 |  \|__ libsys_lp0.bso     | LP0 (sleep mode) module.                                              |
 |  \|__ libsys_minerva.bso | Minerva Training Cell. Used for DRAM Frequency training.              |
 |  \|__ nyx.bin            | Nyx, the GUI.                                                         |
-|  \|__ res.pak            | Nyx resources package.                                                |
 |  \|__ update.bin         | If newer, it is loaded at boot. Normally for modchips. Auto updated and created at first boot. |
 | bootloader/ini/          | For individual inis. `More configs` menu. Autoboot is supported.   |
 | bootloader/res/          | Nyx user resources. Icons and more.                                   |

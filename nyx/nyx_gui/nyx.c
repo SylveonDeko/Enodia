@@ -286,21 +286,6 @@ skip_main_cfg_parse:
 	ini_free(&ini_nyx_sections);
 }
 
-static int nyx_load_resources()
-{
-	FIL fp;
-	int res;
-
-	res = f_open(&fp, "bootloader/enodia/res.pak", FA_READ);
-	if (res)
-		return res;
-
-	res = f_read(&fp, (void *)NYX_RES_ADDR, f_size(&fp), NULL);
-	f_close(&fp);
-
-	return res;
-}
-
 static void nyx_load_bg_icons()
 {
 	// If no custom switch icon exists, load normal.
@@ -330,8 +315,7 @@ static void nyx_load_bg_icons()
 
 enum {
 	SD_NO_ERROR    = 0,
-	SD_MOUNT_ERROR = 1,
-	SD_FILE_ERROR  = 2
+	SD_MOUNT_ERROR = 1
 };
 
 static void _show_errors(int sd_error)
@@ -353,9 +337,6 @@ static void _show_errors(int sd_error)
 	{
 	case SD_MOUNT_ERROR:
 		WPRINTF("Failed to init or mount SD!\n");
-		goto error_occured;
-	case SD_FILE_ERROR:
-		WPRINTF("Failed to load GUI resources!\nres.pak not found or corrupted.\n");
 		goto error_occured;
 	case SD_NO_ERROR:
 	default:
@@ -457,14 +438,6 @@ void nyx_init_load_res()
 
 	// Load hekate/Nyx configuration.
 	_load_saved_configuration();
-
-	// Load Nyx resources.
-	if (nyx_load_resources())
-	{
-		// Try again.
-		if (nyx_load_resources())
-			_show_errors(SD_FILE_ERROR); // Fatal since resources are mandatory.
-	}
 
 	// Initialize nyx cfg to lower clock on first boot.
 	// In case of lower binned SoC, this can help with hangs.
