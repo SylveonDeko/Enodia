@@ -4,6 +4,8 @@ Enodia is a fork of [hekate](https://github.com/CTCaer/hekate) by CTCaer, curren
 
 Please report bugs here, not to hekate.
 
+![Enodia home screen](docs/screenshots/home.png)
+
 - [What's different from hekate](#whats-different-from-hekate)
 - [Installing](#installing)
 - [Bootloader folders and files](#bootloader-folders-and-files)
@@ -30,6 +32,12 @@ Please report bugs here, not to hekate.
 - L and R switch tabs and Home closes whatever window is open.
 - Console info has a page for the Joy-Cons and the Bluetooth chip.
 - Exception screens show the registers of the faulting code.
+
+<img src="docs/screenshots/tools.png" width="49%" alt="Tools tab"> <img src="docs/screenshots/info.png" width="49%" alt="Console Info tab">
+
+Launch List, USB Control and Bluetooth are off by default. Turn them on in Nyx Settings, which you open from the Home tab, then press Save Options. The Controllers page under Console Info shows whether the Joy-Cons are attached and whether the Bluetooth chip is running with its patch.
+
+<img src="docs/screenshots/settings.png" width="49%" alt="Nyx Settings with the Launch List, USB Control and Bluetooth toggles"> <img src="docs/screenshots/controllers.png" width="49%" alt="Controllers and Bluetooth page">
 
 
 
