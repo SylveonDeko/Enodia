@@ -25,6 +25,7 @@
 
 // REG 0 masks.
 #define BQ24193_INCONFIG_INLIMIT_MASK (7<<0)
+#define BQ24193_INCONFIG_INLIMIT_500MA (2<<0)
 #define BQ24193_INCONFIG_VINDPM_MASK   0x78
 #define BQ24193_INCONFIG_HIZ_EN_MASK  (1<<7)
 
@@ -119,6 +120,7 @@ enum BQ24193_reg_prop {
 int  bq24193_get_version(u32 *value);
 int  bq24193_get_property(enum BQ24193_reg_prop prop, int *value);
 void bq24193_enable_charger();
+void bq24193_set_input_current_limit(u32 ma);
 void bq24193_fake_battery_removal();
 
 #endif /* __BQ24193_H_ */

@@ -2,6 +2,7 @@
  * Battery charger driver for Nintendo Switch's TI BQ24193
  *
  * Copyright (c) 2018-2025 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -175,6 +176,13 @@ void bq24193_enable_charger()
 	reg |= BQ24193_PORCONFIG_CHGCONFIG_CHARGER_EN;
 
 	i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_PORConfig, reg);
+
+	reg = bq24193_get_reg(BQ24193_InputSource);
+	if (!(reg & BQ24193_INCONFIG_INLIMIT_MASK))
+	{
+		reg |= BQ24193_INCONFIG_INLIMIT_500MA;
+		i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_InputSource, reg);
+	}
 }
 
 void bq24193_fake_battery_removal()
@@ -188,4 +196,21 @@ void bq24193_fake_battery_removal()
 	value = bq24193_get_reg(BQ24193_Misc);
 	value |= BQ24193_MISC_BATFET_DI_MASK;
 	i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_Misc, value);
+}
+
+void bq24193_set_input_current_limit(u32 ma)
+{
+	static const u16 steps[] = { 100, 150, 500, 900, 1200, 1500, 2000, 3000 };
+	u8 idx = 0;
+
+	for (u32 i = 0; i < ARRAY_SIZE(steps); i++)
+		if (ma >= steps[i])
+			idx = i;
+
+	u8 reg = bq24193_get_reg(BQ24193_InputSource);
+	if ((reg & BQ24193_INCONFIG_INLIMIT_MASK) == idx)
+		return;
+
+	reg = (reg & ~BQ24193_INCONFIG_INLIMIT_MASK) | idx;
+	i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_InputSource, reg);
 }

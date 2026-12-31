@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "bm92t36.h"
+#include "bq24193.h"
 #include <soc/gpio.h>
 #include <soc/i2c.h>
 #include <soc/pinmux.h>
@@ -183,6 +184,49 @@ void bm92t36_get_source_info(bool *inserted, usb_pd_objects_t *usb_pd)
 #define VDM_ND_DOCK           2
 
 #define DOCK_CHARGE_MA      1200
+
+static u32 _pd_input_limit_ma(u32 volt_mv, u32 amp_ma)
+{
+	u32 limit;
+
+	switch (volt_mv)
+	{
+	case 5000:
+	case 9000:
+		limit = 2000;
+		break;
+	case 12000:
+		limit = 1500;
+		break;
+	default:
+		limit = 1200;
+		break;
+	}
+
+	return MIN(limit, amp_ma);
+}
+
+static void _input_limit_update(u16 status1)
+{
+	u8 buf[5];
+	pd_object_t pdo;
+
+	if (!(status1 & STATUS1_INSERT) || !(status1 & STATUS1_SPDSNK))
+		return;
+
+	if (_bm92t36_read_reg(buf, sizeof(buf), CURRENT_PDO_REG))
+		return;
+	memcpy(&pdo, &buf[1], 4);
+
+	u32 mv = pdo.type == PDO_TYPE_FIXED ? pdo.volt * 50 : 0;
+	u32 ma = pdo.type == PDO_TYPE_FIXED ? pdo.amp * 10 : 0;
+	if (!mv || !ma)
+		return;
+
+	u32 limit = _pd_input_limit_ma(mv, ma);
+
+	bq24193_set_input_current_limit(limit);
+}
 
 enum
 {
@@ -440,6 +484,7 @@ int bm92t36_dock_poll()
 
 	dock.silent = false;
 	u16 status1 = buf[0] | (buf[1] << 8);
+	_input_limit_update(status1);
 	u16 alerts = _bm92t36_read16(ALERT_STATUS_REG);
 	dock.alerts |= alerts;
 
