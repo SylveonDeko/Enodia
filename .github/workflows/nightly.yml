@@ -64,4 +64,4 @@ jobs:
           gh release delete nightly -y --cleanup-tag || true
           git tag -f nightly
           git push -f origin refs/tags/nightly
-          gh release create nightly --prerelease --verify-tag --title "Nightly $(date -u +%Y-%m-%d)" --notes-file notes.md "$zip"
+          gh release create nightly --prerelease --verify-tag --title "Nightly $(date -u +%Y-%m-%d)" --notes-file notes.md "$zip" output/enodia.bin
