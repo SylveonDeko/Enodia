@@ -227,7 +227,7 @@ You'll need devkitARM or your distro's `arm-none-eabi-gcc` for the bootloader, p
 
 ## enodia-usb
 
-`tools/enodia-usb` is a small Linux tool for talking to Nyx over USB. It builds with libusb, and with Qt 6 installed you get a GUI as well.
+`tools/enodia-usb` is a small Linux tool for talking to Nyx over USB. Nightly releases include it along with the GUI as an AppImage. To build it yourself you need libusb, plus Qt 6.5 or newer for the GUI.
 
 ```
 cmake -S tools/enodia-usb -B tools/enodia-usb/build

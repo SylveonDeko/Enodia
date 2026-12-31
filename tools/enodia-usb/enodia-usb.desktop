@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Enodia USB
+Comment=Control Enodia from a PC
+Exec=enodia-usb-gui
+Icon=enodia-usb
+Categories=Utility;

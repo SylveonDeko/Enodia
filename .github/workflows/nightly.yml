@@ -13,10 +13,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  nightly:
+  check:
     runs-on: ubuntu-24.04
-    env:
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      last: ${{ steps.check.outputs.last }}
+      stem: ${{ steps.check.outputs.stem }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,33 +29,86 @@ jobs:
         run: |
           last=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
           echo "last=$last" >> "$GITHUB_OUTPUT"
+          echo "stem=nightly-$(date -u +%Y%m%d)-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$last" = "$(git rev-parse HEAD)" ] && [ "${{ github.event_name }}" = schedule ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
+  enodia:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
       - name: Install toolchains
-        if: steps.check.outputs.skip != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc libc6-dev gcc-arm-none-eabi libnewlib-arm-none-eabi clang lld llvm
 
       - name: Build
-        if: steps.check.outputs.skip != 'true'
         run: make -j"$(nproc)"
 
       - name: Package
-        if: steps.check.outputs.skip != 'true'
         run: |
           ver=$(awk '/^BLVERSION_(MAJOR|MINOR|HOTFX)/ { printf "%s%s", sep, $3; sep = "." }' Versions.inc)
           gh release download "v$ver" -R CTCaer/hekate -p 'hekate_ctcaer_*.zip' -O hekate.zip
-          zip=enodia-nightly-$(date -u +%Y%m%d)-$(git rev-parse --short HEAD).zip
-          bash .github/package.sh hekate.zip "$zip"
-          echo "zip=$zip" >> "$GITHUB_ENV"
+          mkdir -p dist
+          bash .github/package.sh hekate.zip "dist/enodia-${{ needs.check.outputs.stem }}.zip"
+          cp output/enodia.bin dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enodia
+          path: dist/
+
+  enodia-usb:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          cache: true
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake pkg-config libusb-1.0-0-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+
+      - name: Build and package
+        run: |
+          mkdir -p dist
+          bash .github/package-tools.sh "dist/enodia-usb-${{ needs.check.outputs.stem }}-linux-x86_64.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enodia-usb
+          path: dist/
+
+  publish:
+    needs: [check, enodia, enodia-usb]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Publish
-        if: steps.check.outputs.skip != 'true'
         run: |
-          last=${{ steps.check.outputs.last }}
+          last=${{ needs.check.outputs.last }}
           {
             echo "Built from $(git rev-parse --short HEAD). Untested builds, report bugs in Issues."
             echo
@@ -64,4 +119,4 @@ jobs:
           gh release delete nightly -y --cleanup-tag || true
           git tag -f nightly
           git push -f origin refs/tags/nightly
-          gh release create nightly --prerelease --verify-tag --title "Nightly $(date -u +%Y-%m-%d)" --notes-file notes.md "$zip" output/enodia.bin
+          gh release create nightly --prerelease --verify-tag --title "Nightly $(date -u +%Y-%m-%d)" --notes-file notes.md dist/*
