@@ -85,6 +85,7 @@ int create_config_entry()
 			f_mkdir("bootloader/ini");
 			f_mkdir("bootloader/payloads");
 			f_mkdir("bootloader/sys");
+			f_mkdir("bootloader/enodia");
 		}
 		else
 		{

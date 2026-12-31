@@ -28,6 +28,7 @@
 #include "gui_bt.h"
 #include "gui_dock.h"
 #include <libs/lvgl/lvgl.h>
+#include "../gfx/logos-enodia.h"
 #include "../gfx/logos-gui.h"
 
 #include "../config.h"
@@ -77,7 +78,7 @@ typedef struct _jc_lv_driver_t
 // NYX_INDEV_READ_PERIOD * JC_CAL_MAX_STEPS = 264 ms
 #define JC_CAL_MAX_STEPS (264 / NYX_INDEV_READ_PERIOD)
 
-// Cursor speed is per input read, so keep it constant per second
+// Cursor speed divider per input read
 #define JC_CURSOR_DIV    (30 * 33 / NYX_INDEV_READ_PERIOD)
 	u32 calibration_step;
 	u16 cx_max;
@@ -337,7 +338,7 @@ lv_obj_t *nyx_btn_get_label(lv_obj_t *btn)
 	return lv_obj_get_child(btn, 0);
 }
 
-// Joins the line breaks that are inside a sentence, so the text wraps to the width it gets
+// Joins the line breaks that are inside a sentence
 static void _hint_reflow(char *text)
 {
 	for (char *p = strchr(text, '\n'); p; p = strchr(p + 1, '\n'))
@@ -1875,7 +1876,7 @@ void reload_nyx(lv_obj_t *obj, bool force)
 		sd_mount();
 
 		// Check that Nyx still exists.
-		if (f_stat("bootloader/sys/nyx.bin", NULL))
+		if (f_stat("bootloader/enodia/nyx.bin", NULL))
 		{
 			sd_unmount();
 
@@ -2036,8 +2037,8 @@ static lv_result_t _poweroff_action(lv_obj_t *mbox, u32 btn_idx)
 static lv_result_t _create_mbox_reload(lv_obj_t *btn)
 {
 	static const char * mbox_btn_map[] = { "\221Reload", "\221Cancel", "" };
-	nyx_mbox_create("#FF8000 Do you really want#\n#FF8000 to reload hekate & Nyx?#\n\n"
-		"This also checks\n#96FF00 bootloader/update.bin#\nfor hekate updates",
+	nyx_mbox_create("#FF8000 Do you really want#\n#FF8000 to reload Enodia & Nyx?#\n\n"
+		"This also checks\n#96FF00 bootloader/enodia/update.bin#\nfor Enodia updates",
 		mbox_btn_map, reload_action, LV_HOR_RES * 4 / 10);
 
 	return LV_RESULT_OK;
@@ -2108,6 +2109,8 @@ static void _create_tab_about(lv_obj_t * parent)
 	lv_obj_align(lbl_credits, LV_ALIGN_TOP_LEFT, LV_DPI / 2, LV_DPI / 2);
 	lv_obj_add_style(lbl_credits, &nyx_st.mono, 0);
 	lv_label_set_text_static(lbl_credits,
+		"#C7EA46 Enodia# (c) 2026,      #C7EA46 SylveonDeko#, based on hekate\n"
+		"\n"
 		"#C7EA46 hekate# (c) 2018,      #C7EA46 naehrwert#, #C7EA46 st4rk#\n"
 		"       (c) 2018-2026, #C7EA46 CTCaer#\n"
 		"\n"
@@ -2158,19 +2161,19 @@ static void _create_tab_about(lv_obj_t * parent)
 	);
 	lv_obj_align_to(lbl_octopus, lbl_credits, LV_ALIGN_OUT_RIGHT_TOP, -LV_DPI / 10, 0);
 
-	lv_obj_t *hekate_img = lv_image_create(parent);
-	lv_image_set_src(hekate_img, &hekate_logo);
-	lv_obj_align_to(hekate_img, lbl_octopus, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI * 2 / 3);
+	lv_obj_t *enodia_img = lv_image_create(parent);
+	lv_image_set_src(enodia_img, &enodia_logo);
+	lv_obj_align_to(enodia_img, lbl_octopus, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI * 2 / 3);
 
-	lv_obj_t *ctcaer_img = lv_image_create(parent);
-	lv_image_set_src(ctcaer_img, &ctcaer_logo);
-	lv_obj_align_to(ctcaer_img, lbl_octopus, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, LV_DPI * 2 / 3);
+	lv_obj_t *author_img = lv_image_create(parent);
+	lv_image_set_src(author_img, &sylveondeko_logo);
+	lv_obj_align_to(author_img, lbl_octopus, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, LV_DPI * 2 / 3);
 
 	char version[32];
 	s_printf(version, "Nyx %s%d.%d.%d%c", NYX_VER_RL ? "v" : "", NYX_VER_MJ, NYX_VER_MN, NYX_VER_HF, NYX_VER_RL > 'A' ? NYX_VER_RL : 0);
 	lv_obj_t * lbl_ver = nyx_label_create(parent, version);
 	lv_obj_add_style(lbl_ver, &nyx_st.mono, 0);
-	lv_obj_align_to(lbl_ver, ctcaer_img, LV_ALIGN_OUT_BOTTOM_RIGHT, -LV_DPI / 20, LV_DPI / 4);
+	lv_obj_align_to(lbl_ver, author_img, LV_ALIGN_OUT_BOTTOM_RIGHT, -LV_DPI / 20, LV_DPI / 4);
 }
 
 static void _update_status_bar(void *params)
@@ -2490,7 +2493,7 @@ static lv_result_t _create_window_home_launch(lv_obj_t *btn)
 		return _create_window_home_launch_list(more_cfg, combined_cfg);
 
 	if (!btn)
-		win = create_window_launch(SYMBOL_GPS" hekate - Launch");
+		win = create_window_launch(SYMBOL_GPS" Enodia - Launch");
 	else if (!more_cfg)
 		win = create_window_launch(SYMBOL_GPS" Launch");
 	else
@@ -2783,7 +2786,7 @@ static void _create_tab_home(lv_obj_t *parent)
 	// Set brand label.
 	lv_obj_t *label_brand = nyx_label_create(parent, NULL);
 	lv_obj_add_style(label_brand, &nyx_st.title, 0);
-	s_printf(btn_colored_text, "%s%s", text_color, " hekate#");
+	s_printf(btn_colored_text, "%s%s", text_color, " Enodia#");
 	lv_label_set_text(label_brand, btn_colored_text);
 	lv_obj_set_pos(label_brand, 50, 40);
 
@@ -2842,9 +2845,9 @@ lv_result_t nyx_save_options_action(lv_obj_t *btn)
 		res = create_config_entry();
 
 	if (!res)
-		nyx_toast(SYMBOL_OK" hekate configuration saved");
+		nyx_toast(SYMBOL_OK" Enodia configuration saved");
 	else
-		nyx_mbox_create("#FF8000 hekate Configuration#\n\n#FFDD00 Failed to save the configuration#\n#FFDD00 to sd card!#",
+		nyx_mbox_create("#FF8000 Enodia Configuration#\n\n#FFDD00 Failed to save the configuration#\n#FFDD00 to sd card!#",
 			mbox_btn_map, NULL, LV_DPI * 6);
 
 	nyx_options_clear_ini_changes_made();
@@ -2995,7 +2998,7 @@ static void _nyx_main_menu()
 	// Add all tabs content.
 	char version[32];
 	char rel = (nyx_str->version >> 24) & 0xFF;
-	s_printf(version, "hekate %s%d.%d.%d%c%c",
+	s_printf(version, "Enodia %s%d.%d.%d%c%c",
 			 rel ? "v" : "", nyx_str->version & 0xFF, (nyx_str->version >> 8) & 0xFF, (nyx_str->version >> 16) & 0xFF, rel > 'a' ? rel : 0,
 			 (nyx_str->info_ex.rsvd_flags & RSVD_FLAG_DRAM_8GB) ? '*' : 0);
 	lv_obj_t *tab_about = lv_tabview_add_tab(tv, version);

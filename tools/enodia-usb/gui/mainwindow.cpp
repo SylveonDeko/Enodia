@@ -69,7 +69,7 @@ void TransferJob::run()
 MainWindow::MainWindow(QWidget *parent)
 	: QMainWindow(parent)
 {
-	setWindowTitle("hekate USB");
+	setWindowTitle("Enodia USB");
 	auto *central = new QWidget(this);
 	auto *root = new QVBoxLayout(central);
 
@@ -258,7 +258,7 @@ void MainWindow::poll()
 		info_ = {};
 		entries_.clear();
 		status_->setText("Nyx UMS is active");
-		details_->setText("The disk belongs to the OS while it is mounted.\nUnmount it in your file manager to back up, restore or end UMS from here.");
+		details_->setText("Unmount the disk in your file manager first.");
 		setConnected(true);
 		launchEntry_->clear();
 		launchBtn_->setEnabled(false);
@@ -302,7 +302,7 @@ bool MainWindow::claim()
 {
 	if (dev_.open())
 		return true;
-	QMessageBox::warning(this, "hekate USB", QString::fromStdString(dev_.lastError()));
+	QMessageBox::warning(this, "Enodia USB", QString::fromStdString(dev_.lastError()));
 	return false;
 }
 
@@ -311,7 +311,7 @@ void MainWindow::sendText()
 	if (!claim())
 		return;
 	if (!dev_.setText(text_->text().toStdString()))
-		QMessageBox::warning(this, "hekate USB", QString::fromStdString(dev_.lastError()));
+		QMessageBox::warning(this, "Enodia USB", QString::fromStdString(dev_.lastError()));
 	dev_.close();
 }
 
@@ -327,7 +327,7 @@ void MainWindow::sendControl(HekateAction a)
 	dev_.close();
 	if (!ok)
 	{
-		QMessageBox::warning(this, "hekate USB", err);
+		QMessageBox::warning(this, "Enodia USB", err);
 		return;
 	}
 	setConnected(false);
@@ -343,7 +343,7 @@ void MainWindow::screenshot()
 	dev_.close();
 	if (!ok)
 	{
-		QMessageBox::warning(this, "hekate USB", err);
+		QMessageBox::warning(this, "Enodia USB", err);
 		return;
 	}
 	QString name = "nyx" + QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss") + ".png";
@@ -352,7 +352,7 @@ void MainWindow::screenshot()
 		return;
 	QImage img(px.data(), (int)HekateDevice::kScreenW, (int)HekateDevice::kScreenH, QImage::Format_RGB32);
 	if (!img.save(file))
-		QMessageBox::warning(this, "hekate USB", "Cannot write " + file);
+		QMessageBox::warning(this, "Enodia USB", "Cannot write " + file);
 }
 
 void MainWindow::startUms()
@@ -364,7 +364,7 @@ void MainWindow::startUms()
 	dev_.close();
 	if (!ok)
 	{
-		QMessageBox::warning(this, "hekate USB", err);
+		QMessageBox::warning(this, "Enodia USB", err);
 		return;
 	}
 	setConnected(false);
@@ -415,7 +415,7 @@ void MainWindow::startBackup()
 	QDir dir(backupPath_->text());
 	if (!dir.exists() && !dir.mkpath("."))
 	{
-		QMessageBox::warning(this, "hekate USB", "Cannot create the backup folder");
+		QMessageBox::warning(this, "Enodia USB", "Cannot create the backup folder");
 		return;
 	}
 	bool gpp = info_.lunType != 0 && info_.lunPartition == 1;
@@ -458,7 +458,7 @@ void MainWindow::startRestore()
 		if (files.isEmpty())
 			return;
 	}
-	if (QMessageBox::question(this, "hekate USB", QString("Write %1 file(s) to %2 starting at sector 0?")
+	if (QMessageBox::question(this, "Enodia USB", QString("Write %1 file(s) to %2 starting at sector 0?")
 			.arg(files.count()).arg(QString::fromStdString(info_.lunName()))) != QMessageBox::Yes)
 		return;
 
@@ -499,6 +499,6 @@ void MainWindow::jobFinished(bool ok, QString error)
 	else
 	{
 		progressText_->setText(error);
-		QMessageBox::warning(this, "hekate USB", error);
+		QMessageBox::warning(this, "Enodia USB", error);
 	}
 }

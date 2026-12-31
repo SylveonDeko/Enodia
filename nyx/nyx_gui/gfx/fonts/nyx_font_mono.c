@@ -16,11 +16,9 @@
 
 #if NYX_FONT_MONO
 
-/*-----------------
- *    BITMAPS
- *----------------*/
+/* ----------------- * BITMAPS *---------------- */
 
-/*Store the image of the glyphs*/
+/* Store the image of the glyphs */
 static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     /* U+0020 " " */
 
@@ -921,7 +919,7 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     0x8c, 0xf8, 0x5f, 0xd8, 0xef, 0xff, 0xf1, 0x3b,
     0x50, 0x8, 0xee, 0x40,
 
-    /* U+00A0 " " */
+    /* U+00A0 " " */
 
     /* U+00A1 "¡" */
     0x3d, 0xd3, 0x9f, 0xf9, 0x6f, 0xf6, 0x4, 0x40,
@@ -1924,9 +1922,7 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
 };
 
 
-/*---------------------
- *  GLYPH DESCRIPTION
- *--------------------*/
+/* --------------------- * GLYPH DESCRIPTION *-------------------- */
 
 static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 0, .adv_w = 0, .box_w = 0, .box_h = 0, .ofs_x = 0, .ofs_y = 0} /* id = 0 reserved */,
@@ -2123,13 +2119,11 @@ static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 11212, .adv_w = 160, .box_w = 10, .box_h = 17, .ofs_x = 0, .ofs_y = -3}
 };
 
-/*---------------------
- *  CHARACTER MAPPING
- *--------------------*/
+/* --------------------- * CHARACTER MAPPING *-------------------- */
 
 
 
-/*Collect the unicode lists and glyph_id offsets*/
+/* Collect the unicode lists and glyph_id offsets */
 static const lv_font_fmt_txt_cmap_t cmaps[] =
 {
     {
@@ -2144,12 +2138,10 @@ static const lv_font_fmt_txt_cmap_t cmaps[] =
 
 
 
-/*--------------------
- *  ALL CUSTOM DATA
- *--------------------*/
+/* -------------------- * ALL CUSTOM DATA *-------------------- */
 
 #if LVGL_VERSION_MAJOR == 8
-/*Store all the custom data of the font*/
+/* Store all the custom data of the font */
 static  lv_font_fmt_txt_glyph_cache_t cache;
 #endif
 
@@ -2174,22 +2166,20 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
 
 
 
-/*-----------------
- *  PUBLIC FONT
- *----------------*/
+/* ----------------- * PUBLIC FONT *---------------- */
 
 LV_FONT_DECLARE(nyx_symbol_20)
 
-/*Initialize a public general font descriptor*/
+/* Initialize a public general font descriptor */
 #if LVGL_VERSION_MAJOR >= 8
 const lv_font_t nyx_font_mono = {
 #else
 lv_font_t nyx_font_mono = {
 #endif
-    .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,    /*Function pointer to get glyph's data*/
-    .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,    /*Function pointer to get glyph's bitmap*/
-    .line_height = 22,          /*The maximum line height required by the font*/
-    .base_line = 4,             /*Baseline measured from the bottom of the line*/
+    .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,    /* Function pointer to get glyph's data */
+    .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,    /* Function pointer to get glyph's bitmap */
+    .line_height = 22,          /* The maximum line height required by the font */
+    .base_line = 4,             /* Baseline measured from the bottom of the line */
 #if !(LVGL_VERSION_MAJOR == 6 && LVGL_VERSION_MINOR == 0)
     .subpx = LV_FONT_SUBPX_NONE,
 #endif
@@ -2198,7 +2188,7 @@ lv_font_t nyx_font_mono = {
     .underline_thickness = 0,
 #endif
     .static_bitmap = 1,
-    .dsc = &font_dsc,          /*The custom font data. Will be accessed by `get_glyph_bitmap/dsc` */
+    .dsc = &font_dsc,          /* The custom font data */
 #if LV_VERSION_CHECK(8, 2, 0) || LVGL_VERSION_MAJOR >= 9
     .fallback = &nyx_symbol_20,
 #endif
@@ -2207,5 +2197,5 @@ lv_font_t nyx_font_mono = {
 
 
 
-#endif /*#if NYX_FONT_MONO*/
+#endif /* #if NYX_FONT_MONO */
 

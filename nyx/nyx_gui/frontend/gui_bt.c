@@ -27,7 +27,7 @@
 #include "../hos/hos_save_fs.h"
 #include "fe_emummc_tools.h"
 
-#define BT_PAIRING_PATH "bootloader/bluetooth.bin"
+#define BT_PAIRING_PATH "bootloader/enodia/bluetooth.bin"
 
 static bt_pairing_t bt_pairing;
 static bool bt_pairing_dirty;
@@ -124,9 +124,7 @@ static bool _bt_pairing_init_local()
 	return true;
 }
 
-// Adds a record
-// from HOS are candidates, sysMMC and emuMMC can disagree, so they are kept side by side
-// takes the type already known for that address
+// Adds a pairing record
 static bool _bt_pairing_store(bt_hci_key_t *key_in, bool current)
 {
 	bt_hci_key_t key = *key_in;
@@ -242,7 +240,7 @@ static bool _bt_import_hos(u32 emu_sector)
 	return changed;
 }
 
-// Remembers the type a controller reported, so the next connection skips asking
+// Remembers the type a controller reported
 static void _bt_pairing_learn_types()
 {
 	u32 conn_count = 0;

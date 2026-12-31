@@ -94,7 +94,7 @@ std::string mountedPartition(libusb_device *dev)
 	}
 	return {};
 }
-} // namespace
+}
 
 UsbBotDevice::UsbBotDevice()
 {

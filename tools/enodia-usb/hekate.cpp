@@ -55,7 +55,7 @@ std::string fileName(const std::string &path)
 	return pos == std::string::npos ? path : path.substr(pos + 1);
 }
 
-} // namespace
+}
 
 std::string HekateInfo::lunName() const
 {
@@ -113,7 +113,7 @@ bool HekateDevice::open(const std::string &path)
 		}
 		if (!readInfo())
 		{
-			error_ = path + " is not a hekate UMS device";
+			error_ = path + " is not an Enodia UMS device";
 			close();
 			return false;
 		}
@@ -494,7 +494,7 @@ bool HekateDevice::charger(std::string &out, unsigned limitIdx)
 bool HekateDevice::typec(std::string &out)
 {
 	error_.clear();
-	std::vector<uint8_t> buf(512);
+	std::vector<uint8_t> buf(720);
 	uint8_t cdb[10] = { SC_HEKATE_TYPEC, 0, 0, 0, 0, 0, 0, (uint8_t)(buf.size() >> 8), (uint8_t)buf.size(), 0 };
 	if (!dev_->command(cdb, ScsiDir::ToHost, buf, 5000))
 		return false;
@@ -515,7 +515,7 @@ bool HekateDevice::openUart(const std::string &tty)
 	}
 	if (!readInfo())
 	{
-		error_ = "no hekate answered on " + tty + ": " + dev_->lastError();
+		error_ = "no Enodia answered on " + tty + ": " + dev_->lastError();
 		close();
 		return false;
 	}

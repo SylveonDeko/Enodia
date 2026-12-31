@@ -1,38 +1,44 @@
-# hekate - Nyx
+# Enodia
 
-![Image of Hekate](https://user-images.githubusercontent.com/3665130/60391760-bc1e8c00-9afe-11e9-8b7a-b065873081b2.png)
+Enodia is a fork of [hekate](https://github.com/CTCaer/hekate) by CTCaer, currently based on 6.5.6. Your existing `hekate_ipl.ini` and `bootloader/ini/` work with it as they are.
 
+Please report bugs here, not to hekate.
 
-Custom Graphical Nintendo Switch bootloader, firmware patcher, tools, and many more.
-
-
-
-- [Features](#features)
+- [What's different from hekate](#whats-different-from-hekate)
+- [Installing](#installing)
 - [Bootloader folders and files](#bootloader-folders-and-files)
 - [Bootloader configuration](#bootloader-configuration)
-  * [hekate global Configuration keys/values](#hekate-global-configuration-keysvalues-when-entry-is-config)
+  * [Global configuration keys/values](#global-configuration-keysvalues-section-config)
   * [Boot entry key/value combinations](#boot-entry-keyvalue-combinations)
   * [Boot entry key/value combinations for Exosphère](#boot-entry-keyvalue-combinations-for-exosphère)
   * [Payload storage](#payload-storage)
   * [Nyx Configuration keys/values](#nyx-configuration-keysvalues-nyxini)
+- [Building](#building)
+- [enodia-usb](#enodia-usb)
 
 
 
-## Features
+## What's different from hekate
 
-- **Fully Configurable and Graphical** with Touchscreen and Joycon input support
-- **Launcher Style, Background and Color Themes**
-- **HOS (Switch OS) Bootloader** -- For CFW Sys/Emu, OFW Sys and Stock Sys
-- **Android & Linux Bootloader**
-- **Payload Launcher**
-- **eMMC/emuMMC Backup/Restore Tools**
-- **SD Card Partition Manager** -- Prepares and formats SD Card for any combo of HOS (Sys/emuMMC), Android and Linux
-- **emuMMC Creation & Manager** -- Can also migrate and fix existing emuMMC
-- **Switch Android & Linux flasher**
-- **USB Mass Storage (UMS) for SD/eMMC/emuMMC** -- Converts Switch into a SD Card Reader
-- **USB Gamepad** -- Converts Switch with Joycon into a USB HID Gamepad
-- **Hardware and Peripherals info** (SoC, Fuses, RAM, Display, Touch, eMMC, SD, Battery, PSU, Charger)
-- **Many other tools** like Archive Bit Fixer, Touch Calibration, SD/eMMC Benchmark, AutoRCM enabler and more
+- Nyx runs in 64-bit on the main CPU cores instead of the BPMP and uses LVGL 9 with a new theme.
+- USB mass storage runs over USB 3.0 with write caching and read ahead, and SD cards that support DDR200 use it.
+- eMMC backups and restores take a lot less time and show the transfer rate as they go.
+- Turn on Bluetooth in Nyx Settings and detached Joy-Cons reconnect on their own. Attach each one once to save its pairing. Nyx also imports the Joy-Cons and Pro Controllers already paired in HOS.
+- Nyx shows up on a TV through the official dock and through USB-C hubs or adapters with DP alt mode.
+- With USB control on, a PC can launch boot entries, start UMS, take screenshots, tap the screen or press buttons, and back up or restore the eMMC using [enodia-usb](#enodia-usb). It also works over serial on the right Joy-Con rail.
+- Boot entries can be shown as one list instead of icons.
+- L and R switch tabs and Home closes whatever window is open.
+- Console info has a page for the Joy-Cons and the Bluetooth chip.
+- Exception screens show the registers of the faulting code.
+
+
+
+## Installing
+
+Copy the `bootloader` folder from the release zip to the root of your SD card. If you're coming from hekate, merge it over what's there. Then inject `enodia.bin` instead of `hekate.bin`, or put it wherever your modchip loads its payload from.
+
+To have Atmosphère's reboot to payload come back to Enodia, set `updater2p=1` and boot HOS once.
+
 
 
 ## Bootloader folders and files
@@ -41,21 +47,26 @@ Custom Graphical Nintendo Switch bootloader, firmware patcher, tools, and many m
 | ------------------------ | --------------------------------------------------------------------- |
 | bootloader               | Main folder.                                                          |
 |  \|__ bootlogo.bmp       | It is used if no `logopath` key is found. User provided. Can be skipped. |
-|  \|__ hekate_ipl.ini     | Main bootloader configuration and boot entries in `Launch` menu.      |
+|  \|__ hekate_ipl.ini     | Main bootloader configuration and boot entries in `Launch` menu. Shared with hekate. |
 |  \|__ nyx.ini            | Nyx GUI configuration                                                 |
 |  \|__ patches.ini        | Add external patches. Can be skipped. A template can be found [here](./res/patches_template.ini) |
+| bootloader/enodia/       | Enodia's own binaries. !Important!                                    |
+|  \|__ bcm4356.hcd        | Bluetooth chip firmware patch.                                        |
+|  \|__ bluetooth.bin      | Saved controller pairings. Created by Nyx.                            |
+|  \|__ libsys_bt.bso      | Bluetooth module.                                                     |
+|  \|__ libsys_bt64.bso    | Bluetooth module for the 64-bit Nyx.                                  |
+|  \|__ libsys_lp0.bso     | LP0 (sleep mode) module.                                              |
+|  \|__ libsys_minerva.bso | Minerva Training Cell. Used for DRAM Frequency training.              |
+|  \|__ nyx.bin            | Nyx, the GUI.                                                         |
+|  \|__ res.pak            | Nyx resources package.                                                |
 |  \|__ update.bin         | If newer, it is loaded at boot. Normally for modchips. Auto updated and created at first boot. |
 | bootloader/ini/          | For individual inis. `More configs` menu. Autoboot is supported.   |
 | bootloader/res/          | Nyx user resources. Icons and more.                                   |
 |  \|__ background.bmp     | Nyx - Custom background. User provided.                               |
 |  \|__ icon_switch.bmp    | Nyx - Default icon for CFWs.                                          |
 |  \|__ icon_payload.bmp   | Nyx - Default icon for Payloads.                                      |
-| bootloader/sys/          | hekate and Nyx system modules folder. !Important!                     |
+| bootloader/sys/          | Files shared with hekate. !Important!                                 |
 |  \|__ emummc.kipm        | emuMMC KIP1 module.                                                   |
-|  \|__ libsys_lp0.bso     | LP0 (sleep mode) module.                                              |
-|  \|__ libsys_minerva.bso | Minerva Training Cell. Used for DRAM Frequency training.              |
-|  \|__ nyx.bin            | Nyx - hekate's GUI.                                                   |
-|  \|__ res.pak            | Nyx resources package.                                                |
 |  \|__ thk.bin            | Atmosphère Tsec Hovi Keygen.                                          |
 |  \|__ /l4t/              | Folder with firmware relevant to L4T (Linux/Android).                 |
 | bootloader/screenshots/  | Folder where Nyx screenshots are saved                                |
@@ -75,7 +86,7 @@ There are four possible type of entries. "**[ ]**": Boot entry, "**{ }**": Capti
 **You can find a template [Here](./res/hekate_ipl_template.ini)**
 
 
-### hekate Configuration keys/values (section *[config]*)
+### Global configuration keys/values (section *[config]*)
 
 Use `Options` in Nyx to edit the following configuration:
 
@@ -86,7 +97,7 @@ Use `Options` in Nyx to edit the following configuration:
 | bootwait=3         | 0: Disable (It also disables bootlogo. Having **VOL-** pressed since injection goes to menu.), #: Time to wait for **VOL-** to enter menu. Max: 20s. |
 | autohosoff=1       | 0: Disable, 1: If woke up from HOS via an RTC alarm, shows logo, then powers off completely, 2: No logo, immediately powers off.|
 | autonogc=1         | 0: Disable, 1: Automatically applies nogc patch if unburnt fuses found and a >= 4.0.0 HOS is booted. |
-| updater2p=0        | 0: Disable, 1: Force updates (if needed) the reboot2payload binary to be hekate. |
+| updater2p=0        | 0: Disable, 1: Force updates (if needed) the reboot2payload binary to be Enodia. |
 | backlight=100      | Screen backlight level. 0-255.                                 |
 | ------------------ | --------- *The following can be edited via ini only* --------- |
 | noticker=0         | 0: Animated line is drawn during custom bootlogo, signifying time left to skip to menu. 1: Disable. |
@@ -111,10 +122,10 @@ A boot entry needs to be manually added/edited with the user's chosen key/value 
 | exofatal={FILE path}   | Replaces the exosphere fatal binary for Mariko             |
 | ---------------------- | ---------------------------------------------------------- |
 | kip1patch=patchname    | Enables a kip1 patch. Allows multiple and `,` as separator. If actual patch is not found, a warning will show up. |
-| emupath={FOLDER path}  | Forces emuMMC to use the selected one. (=emuMMC/RAW1, =emuMMC/SD00, etc). emuMMC must be created by hekate because it uses the raw_based/file_based files. |
+| emupath={FOLDER path}  | Forces emuMMC to use the selected one. (=emuMMC/RAW1, =emuMMC/SD00, etc). emuMMC must be created by hekate or Enodia because it uses the raw_based/file_based files. |
 | emummcforce=1          | Forces the use of emuMMC. If emummc.ini is disabled or not found, then it causes an error. |
 | emummc_force_disable=1 | Disables emuMMC, if it's enabled.                           |
-| stock=1                | OFW via hekate bootloader. Disables unneeded kernel patching and CFW kips when running stock. `If emuMMC is enabled, emummc_force_disable=1` is required. emuMMC is not supported on stock. If additional KIPs are needed other than OFW's, you can define them with `kip1` key. No kip should be used that relies on Atmosphère patching, because it will hang. If `NOGC` is needed, use `kip1patch=nogc`. |
+| stock=1                | OFW through the bootloader. Disables unneeded kernel patching and CFW kips when running stock. `If emuMMC is enabled, emummc_force_disable=1` is required. emuMMC is not supported on stock. If additional KIPs are needed other than OFW's, you can define them with `kip1` key. No kip should be used that relies on Atmosphère patching, because it will hang. If `NOGC` is needed, use `kip1patch=nogc`. |
 | fullsvcperm=1          | Disables SVC verification (full services permission). Doesn't work with Mesosphere as kernel. |
 | debugmode=1            | Enables Debug mode. Obsolete when used with exosphere as secmon. |
 | kernelprocid=1         | Enables stock kernel process id send/recv patching. Not needed when `pkg3`/`fss0` is used. |
@@ -162,12 +173,12 @@ The following can be paired together with a HOS boot entry:
 **Note**: `cal0blank`, `cal0writesys`, `usb3force`, as stated override the `exosphere.ini` or `system_settings.ini`. 0: Disable, 1: Enable, Key Missing: Use original value.
 
 
-**Note2**: `blank_prodinfo_{sys/emu}mmc`, `allow_writing_to_cal_sysmmc` and `usb30_force_enabled` in `exosphere.ini` and `system_settings.ini` respectively, are the only atmosphere config keys that can affect hekate booting configuration externally, **if** the equivalent keys in hekate config are missing.
+**Note2**: `blank_prodinfo_{sys/emu}mmc`, `allow_writing_to_cal_sysmmc` and `usb30_force_enabled` in `exosphere.ini` and `system_settings.ini` respectively, are the only atmosphere config keys that can affect the boot configuration externally, **if** the equivalent keys in `hekate_ipl.ini` are missing.
 
 
 ## Payload storage
 
-hekate has a boot storage in the binary that helps it configure it outside of BPMP environment:
+Enodia has a boot storage in the binary that helps it configure it outside of BPMP environment:
 
 | Offset / Name           | Description                                                       |
 | ----------------------- | ----------------------------------------------------------------- |
@@ -194,14 +205,45 @@ Use `Nyx Settings` in Nyx to edit the following configuration:
 | timedst=1          | Enables automatic daylight saving hour adjustment          |
 | homescreen=0       | Sets home screen. 0: Home menu, 1: All configs (merges Launch and More configs), 2: Launch, 3: More Configs. |
 | verification=1     | 0: Disable Backup/Restore verification, 1: Sparse (block based, fast and mostly reliable), 2: Full (sha256 based, slow and 100% reliable). |
+| launchlist=0       | 1: Shows boot entries as one list instead of icons, with the autoboot entry marked. |
+| usbctrl=0          | 1: Lets a PC control Nyx over USB with `enodia-usb` while it is idle. |
+| bluetooth=0        | 1: Reconnects detached Joy-Cons and Pro Controllers wirelessly while Nyx runs. |
 | ------------------ | ----- *The following can be edited via nyx.ini only* ----- |
 | umsemmcrw=0        | 1: eMMC/emuMMC UMS will be mounted as writable by default. |
 | jcdisable=0        | 1: Disables Joycon driver completely.                      |
 | jcforceright=0     | 1: Forces right joycon to be used as main mouse control.   |
+| uartctrl=0         | 1: Takes the same commands as USB control over serial on the right Joy-Con rail, at 115200 baud. The right rail is kept for it while this is on. |
 | bpmpclock=1        | 0: Auto, 1: 589 MHz, 2: 576 MHz, 3: 563 MHz, 4: 544 MHz, 5: 408 MHz. Use 2 to 5 if Nyx hangs or some functions like UMS/Backup Verification fail. |
 
 
+
+
+## Building
+
+You'll need devkitARM or your distro's `arm-none-eabi-gcc` for the bootloader, plus clang and lld for Nyx. Run `make` in the repo root and everything ends up in `output/`.
+
+
+
+## enodia-usb
+
+`tools/enodia-usb` is a small Linux tool for talking to Nyx over USB. It builds with libusb, and with Qt 6 installed you get a GUI as well.
+
 ```
+cmake -S tools/enodia-usb -B tools/enodia-usb/build
+cmake --build tools/enodia-usb/build
+sudo cp tools/enodia-usb/70-enodia-usb.rules /etc/udev/rules.d/
+```
+
+Turn on USB control in Nyx Settings, plug the Switch in and run `enodia-usb` with no arguments to see what it can do. For serial, set `uartctrl=1` in `nyx.ini` and pass `-u` with your serial adapter, like `enodia-usb -u /dev/ttyUSB0 info`.
+
+
+
+## Credits
+
+```
+Enodia  (c) 2026,      SylveonDeko.
+        Based on hekate.
+
 hekate  (c) 2018,      naehrwert, st4rk.
         (c) 2018-2026, CTCaer.
 

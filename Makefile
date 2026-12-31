@@ -3,12 +3,12 @@ include ./toolchain.inc
 ################################################################################
 
 IPL_LOAD_ADDR := 0x40008000
-IPL_MAGIC := 0x43544349 #"ICTC"
+IPL_MAGIC := 0x4F4E4549 #"IENO"
 include ./Versions.inc
 
 ################################################################################
 
-TARGET := hekate
+TARGET := enodia
 BUILDDIR := build
 BUILDTDIR := build/$(TARGET)
 OUTPUTDIR := output
@@ -98,7 +98,7 @@ endif
 .PHONY: all clean $(LDRDIR) $(TOOLS) $(NYXDIR) $(MODULEDIRS)
 
 all: $(TARGET).bin $(LDRDIR)
-	@printf ICTC49 >> $(OUTPUTDIR)/$(TARGET).bin
+	@printf IENO49 >> $(OUTPUTDIR)/$(TARGET).bin
 	@echo "--------------------------------------"
 	@echo "$(TARGET) size:"
 	@echo -n "Uncompr:  "

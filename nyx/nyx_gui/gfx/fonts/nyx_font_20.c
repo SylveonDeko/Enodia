@@ -16,11 +16,9 @@
 
 #if NYX_FONT_20
 
-/*-----------------
- *    BITMAPS
- *----------------*/
+/* ----------------- * BITMAPS *---------------- */
 
-/*Store the image of the glyphs*/
+/* Store the image of the glyphs */
 static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     /* U+0020 " " */
 
@@ -1035,7 +1033,7 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     0xf7, 0x6, 0xfa, 0x4f, 0xb0, 0x3e, 0xff, 0xff,
     0x43, 0xa4, 0x0, 0x1a, 0xfe, 0x60,
 
-    /* U+00A0 " " */
+    /* U+00A0 " " */
 
     /* U+00A1 "¡" */
     0x1d, 0xe2, 0x5f, 0xf7, 0x1b, 0xb1, 0x0, 0x0,
@@ -2352,9 +2350,7 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
 };
 
 
-/*---------------------
- *  GLYPH DESCRIPTION
- *--------------------*/
+/* --------------------- * GLYPH DESCRIPTION *-------------------- */
 
 static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 0, .adv_w = 0, .box_w = 0, .box_h = 0, .ofs_x = 0, .ofs_y = 0} /* id = 0 reserved */,
@@ -2564,16 +2560,14 @@ static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 14555, .adv_w = 275, .box_w = 14, .box_h = 16, .ofs_x = 2, .ofs_y = -1}
 };
 
-/*---------------------
- *  CHARACTER MAPPING
- *--------------------*/
+/* --------------------- * CHARACTER MAPPING *-------------------- */
 
 static const uint16_t unicode_list_3[] = {
     0x0, 0x1, 0x5, 0x6, 0x7, 0x8, 0x9, 0xa,
     0xf, 0x13, 0x17d, 0x17e, 0x17f, 0x180
 };
 
-/*Collect the unicode lists and glyph_id offsets*/
+/* Collect the unicode lists and glyph_id offsets */
 static const lv_font_fmt_txt_cmap_t cmaps[] =
 {
     {
@@ -2594,12 +2588,10 @@ static const lv_font_fmt_txt_cmap_t cmaps[] =
     }
 };
 
-/*-----------------
- *    KERNING
- *----------------*/
+/* ----------------- * KERNING *---------------- */
 
 
-/*Pair left and right glyphs for kerning*/
+/* Pair left and right glyphs for kerning */
 static const uint8_t kern_pair_glyph_ids[] =
 {
     3, 7,
@@ -3077,8 +3069,7 @@ static const uint8_t kern_pair_glyph_ids[] =
     201, 197
 };
 
-/* Kerning between the respective left and right glyphs
- * 4.4 format which needs to scaled with `kern_scale`*/
+/* Kerning between the respective left and right glyphs * 4.4 format which needs to scaled with `kern_scale` */
 static const int8_t kern_pair_values[] =
 {
     -11, -27, -27, -20, -5, -27, -20, -22,
@@ -3143,7 +3134,7 @@ static const int8_t kern_pair_values[] =
     -16
 };
 
-/*Collect the kern pair's data in one place*/
+/* Collect the kern pair's data in one place */
 static const lv_font_fmt_txt_kern_pair_t kern_pairs =
 {
     .glyph_ids = kern_pair_glyph_ids,
@@ -3152,12 +3143,10 @@ static const lv_font_fmt_txt_kern_pair_t kern_pairs =
     .glyph_ids_size = 0
 };
 
-/*--------------------
- *  ALL CUSTOM DATA
- *--------------------*/
+/* -------------------- * ALL CUSTOM DATA *-------------------- */
 
 #if LVGL_VERSION_MAJOR == 8
-/*Store all the custom data of the font*/
+/* Store all the custom data of the font */
 static  lv_font_fmt_txt_glyph_cache_t cache;
 #endif
 
@@ -3182,22 +3171,20 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
 
 
 
-/*-----------------
- *  PUBLIC FONT
- *----------------*/
+/* ----------------- * PUBLIC FONT *---------------- */
 
 LV_FONT_DECLARE(nyx_symbol_20)
 
-/*Initialize a public general font descriptor*/
+/* Initialize a public general font descriptor */
 #if LVGL_VERSION_MAJOR >= 8
 const lv_font_t nyx_font_20 = {
 #else
 lv_font_t nyx_font_20 = {
 #endif
-    .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,    /*Function pointer to get glyph's data*/
-    .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,    /*Function pointer to get glyph's bitmap*/
-    .line_height = 26,          /*The maximum line height required by the font*/
-    .base_line = 5,             /*Baseline measured from the bottom of the line*/
+    .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,    /* Function pointer to get glyph's data */
+    .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,    /* Function pointer to get glyph's bitmap */
+    .line_height = 26,          /* The maximum line height required by the font */
+    .base_line = 5,             /* Baseline measured from the bottom of the line */
 #if !(LVGL_VERSION_MAJOR == 6 && LVGL_VERSION_MINOR == 0)
     .subpx = LV_FONT_SUBPX_NONE,
 #endif
@@ -3206,7 +3193,7 @@ lv_font_t nyx_font_20 = {
     .underline_thickness = 2,
 #endif
     .static_bitmap = 1,
-    .dsc = &font_dsc,          /*The custom font data. Will be accessed by `get_glyph_bitmap/dsc` */
+    .dsc = &font_dsc,          /* The custom font data */
 #if LV_VERSION_CHECK(8, 2, 0) || LVGL_VERSION_MAJOR >= 9
     .fallback = &nyx_symbol_20,
 #endif
@@ -3215,5 +3202,5 @@ lv_font_t nyx_font_20 = {
 
 
 
-#endif /*#if NYX_FONT_20*/
+#endif /* #if NYX_FONT_20 */
 

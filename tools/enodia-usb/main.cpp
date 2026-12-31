@@ -30,11 +30,11 @@ namespace {
 void usage()
 {
 	std::fprintf(stderr,
-		"hekate-usb [-d /dev/sdX] [-u /dev/ttyUSBx] <command>\n"
+		"enodia-usb [-d /dev/sdX] [-u /dev/ttyUSBx] <command>\n"
 		"  info\n"
 		"  entries\n"
 		"  text <message>\n"
-		"  end | reboot | ofw | rcm | poweroff | reload   (reboot returns to hekate, ofw boots stock)\n"
+		"  end | reboot | ofw | rcm | poweroff | reload   (reboot returns to Enodia, ofw boots stock)\n"
 		"  launch <index> [more]\n"
 		"  ums <sd|boot0|boot1|gpp|emu-boot0|emu-boot1|emu-gpp> [rw]   (eMMC targets are read only unless rw)\n"
 		"  screenshot [file.bmp]\n"
@@ -52,7 +52,7 @@ int report(HekateDevice &dev, bool ok)
 	return ok ? 0 : 1;
 }
 
-} // namespace
+}
 
 int main(int argc, char **argv)
 {

@@ -28,11 +28,11 @@
 #include <storage/sd.h>
 
 #ifdef __aarch64__
-#define BT_MODULE_PATH "bootloader/sys/libsys_bt64.bso"
+#define BT_MODULE_PATH "bootloader/enodia/libsys_bt64.bso"
 #else
-#define BT_MODULE_PATH "bootloader/sys/libsys_bt.bso"
+#define BT_MODULE_PATH "bootloader/enodia/libsys_bt.bso"
 #endif
-#define BT_PATCH_PATH  "bootloader/sys/bcm4356.hcd"
+#define BT_PATCH_PATH  "bootloader/enodia/bcm4356.hcd"
 
 static bt_mod_t bt_mod;
 static bool bt_loaded;

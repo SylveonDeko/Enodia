@@ -52,7 +52,7 @@ int minerva_init(minerva_str_t *mtc_str)
 	{
 		// Load library and do a periodic training if needed.
 		mtc_cfg->train_mode = OP_PERIODIC_TRAIN;
-		mtc_call = (void *)ianos_static_module("bootloader/sys/libsys_minerva.bso", (void *)mtc_cfg);
+		mtc_call = (void *)ianos_static_module("bootloader/enodia/libsys_minerva.bso", (void *)mtc_cfg);
 
 		return !mtc_call ? 1 : 0;
 	}
@@ -66,7 +66,7 @@ int minerva_init(minerva_str_t *mtc_str)
 		mtc_tmp.init_done  = !no_table ? MTC_NEW_MAGIC : MTC_IRB_MAGIC;
 
 		// Load library and get table.
-		u32 ep_addr = ianos_static_module("bootloader/sys/libsys_minerva.bso", (void *)&mtc_tmp);
+		u32 ep_addr = ianos_static_module("bootloader/enodia/libsys_minerva.bso", (void *)&mtc_tmp);
 
 		// Ensure that Minerva is initialized.
 		if (mtc_tmp.init_done == MTC_INIT_MAGIC)
@@ -87,7 +87,7 @@ int minerva_init(minerva_str_t *mtc_str)
 	mtc_cfg->sdram_id   = fuse_read_dramid(false);
 	mtc_cfg->init_done  = !no_table ? MTC_NEW_MAGIC : MTC_IRB_MAGIC;
 
-	u32 ep_addr = ianos_static_module("bootloader/sys/libsys_minerva.bso", (void *)mtc_cfg);
+	u32 ep_addr = ianos_static_module("bootloader/enodia/libsys_minerva.bso", (void *)mtc_cfg);
 
 	// Ensure that Minerva is initialized.
 	if (mtc_cfg->init_done == MTC_INIT_MAGIC)

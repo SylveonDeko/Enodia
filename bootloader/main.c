@@ -578,7 +578,7 @@ out:
 }
 
 #ifndef NYX_PATH
-#define NYX_PATH "bootloader/sys/nyx.bin"
+#define NYX_PATH "bootloader/enodia/nyx.bin"
 #endif
 
 #define NYX_MAGIC_OFF 0x98
@@ -663,7 +663,7 @@ static void _nyx64_run(u8 *nyx, u32 size)
 				gfx_printf("nyx64: exception %08X esr %08X far %08X elr %08X\n", *(u32 *)(EXCP_STORAGE_ADDR + 8), regs[1], regs[2], regs[5]);
 				if (nyx64_mbox->sym[0])
 					gfx_printf("nyx64: in %s\n", (char *)nyx64_mbox->sym);
-				gfx_printf("Press any key to return to hekate.\n");
+				gfx_printf("Press any key to return to Enodia.\n");
 				btn_wait();
 				bpmp_mmu_disable();
 
@@ -823,12 +823,12 @@ static void _check_for_updated_bootloader()
 	else
 	{
 		// Check if update.bin exists and is newer and launch it. Otherwise create it.
-		if (!f_stat("bootloader/update.bin", NULL))
-			_launch_payload("bootloader/update.bin", true, false);
+		if (!f_stat("bootloader/enodia/update.bin", NULL))
+			_launch_payload("bootloader/enodia/update.bin", true, false);
 		else
 		{
 			u8 *buf = zalloc(0x200);
-			is_ipl_updated(buf, 0, "bootloader/update.bin", true);
+			is_ipl_updated(buf, 0, "bootloader/enodia/update.bin", true);
 			free(buf);
 		}
 	}
@@ -1204,7 +1204,7 @@ static void _show_errors()
 
 		if (h_cfg.errors & ERR_EXCEPTION)
 		{
-			WPRINTFARGS("hekate exception occurred (LR %08X):\n", *excp_lr);
+			WPRINTFARGS("Enodia exception occurred (LR %08X):\n", *excp_lr);
 			switch (*excp_type)
 			{
 			case EXCP_TYPE_WDT:
@@ -1444,7 +1444,8 @@ static void _ipl_reload()
 static void _about()
 {
 	static const char credits[] =
-		"\nhekate   (c) 2018,      naehrwert, st4rk\n\n"
+		"\nEnodia   (c) 2026,      SylveonDeko\n\n"
+		"hekate   (c) 2018,      naehrwert, st4rk\n\n"
 		"         (c) 2018-2026, CTCaer\n\n"
 		" ___________________________________________\n\n"
 		"Thanks to: %kderrek, nedwill, plutoo,\n"
@@ -1542,7 +1543,7 @@ ment_t ment_top[] = {
 	MDEF_END()
 };
 
-menu_t menu_top = { ment_top, "hekate v6.5.6", 0, 0 };
+menu_t menu_top = { ment_top, "Enodia v6.5.6", 0, 0 };
 
 extern void pivot_stack(u32 stack_top);
 
@@ -1563,7 +1564,7 @@ void ipl_main()
 	heap_init((void *)IPL_HEAP_START);
 
 #ifdef DEBUG_UART_PORT
-	uart_send(DEBUG_UART_PORT, (u8 *)"hekate: Hello!\n", 15);
+	uart_send(DEBUG_UART_PORT, (u8 *)"Enodia: Hello!\n", 15);
 	uart_wait_xfer(DEBUG_UART_PORT, UART_TX_IDLE);
 #endif
 
@@ -1595,7 +1596,7 @@ void ipl_main()
 
 	// Save sdram lp0 config.
 	void *sdram_params = h_cfg.t210b01 ? sdram_get_params_t210b01() : sdram_get_params_patched();
-	if (!ianos_static_module("bootloader/sys/libsys_lp0.bso", sdram_params))
+	if (!ianos_static_module("bootloader/enodia/libsys_lp0.bso", sdram_params))
 		h_cfg.errors |= ERR_LIBSYS_LP0;
 
 	// Train DRAM and switch to max frequency.

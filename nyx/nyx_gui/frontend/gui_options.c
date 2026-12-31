@@ -1396,7 +1396,7 @@ void create_tab_options(lv_obj_t *parent)
 
 	_create_options_hint(sw_h2,
 		"Set how long to show bootlogo when autoboot is enabled.\n"
-		"#C7EA46 You can press# #FF8000 VOL-# #C7EA46 during that time to enter hekate's menu.#");
+		"#C7EA46 You can press# #FF8000 VOL-# #C7EA46 during that time to enter Enodia's menu.#");
 
 	_create_sep(sw_h2);
 
@@ -1442,7 +1442,7 @@ void create_tab_options(lv_obj_t *parent)
 
 	_create_options_hint(sw_h3,
 		"If #FF8000 FSS0# is used in the selected boot entry, the reboot 2 payload\n"
-		"binary will be checked and forced to be updated to hekate.");
+		"binary will be checked and forced to be updated to Enodia.");
 
 	// Set default loaded states.
 	_autoboot_hide_delay_action(btn);

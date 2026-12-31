@@ -6,11 +6,9 @@
 
 #include "libs/lvgl/lvgl.h"
 
-/*-----------------
- *    BITMAPS
- *----------------*/
+/* ----------------- * BITMAPS *---------------- */
 
-/*Store the image of the glyphs*/
+/* Store the image of the glyphs */
 static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     /* U+F800 (hekate U+f001) */
     0x00, 0x3c, 0x56, 0x0c, 0x00, 0x82, 0xff, 0xff, 0xdc, 0x0e, 0xee, 0xff, 0xff, 0xff, 0x56, 0xd2,
@@ -1076,9 +1074,7 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
 };
 
 
-/*---------------------
- *  GLYPH DESCRIPTION
- *--------------------*/
+/* --------------------- * GLYPH DESCRIPTION *-------------------- */
 
 static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 0, .adv_w = 0, .box_w = 0, .box_h = 0, .ofs_x = 0, .ofs_y = 0} /* id = 0 reserved */,
@@ -1134,9 +1130,7 @@ static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 14696, .adv_w = 320, .box_w = 20, .box_h = 20, .ofs_x = 0, .ofs_y = -3},
 };
 
-/*---------------------
- *  CHARACTER MAPPING
- *--------------------*/
+/* --------------------- * CHARACTER MAPPING *-------------------- */
 
 static const lv_font_fmt_txt_cmap_t cmaps[] =
 {
@@ -1146,9 +1140,7 @@ static const lv_font_fmt_txt_cmap_t cmaps[] =
     }
 };
 
-/*--------------------
- *  ALL CUSTOM DATA
- *--------------------*/
+/* -------------------- * ALL CUSTOM DATA *-------------------- */
 
 static const lv_font_fmt_txt_dsc_t font_dsc = {
     .glyph_bitmap = glyph_bitmap,
@@ -1162,9 +1154,7 @@ static const lv_font_fmt_txt_dsc_t font_dsc = {
     .bitmap_format = 0,
 };
 
-/*-----------------
- *  PUBLIC FONT
- *----------------*/
+/* ----------------- * PUBLIC FONT *---------------- */
 
 const lv_font_t nyx_symbol_20 = {
     .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,

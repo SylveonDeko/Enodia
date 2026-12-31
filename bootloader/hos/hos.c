@@ -925,7 +925,7 @@ void hos_launch(ini_sec_t *cfg)
 	pkg2_hdr_t *pkg2_hdr = pkg2_decrypt(ctxt.pkg2, mkey, is_exo);
 	if (!pkg2_hdr)
 	{
-		_hos_crit_error("Pkg2 decryption failed!\npkg1/pkg2 mismatch or old hekate!");
+		_hos_crit_error("Pkg2 decryption failed!\npkg1/pkg2 mismatch or old Enodia!");
 
 		// Clear EKS slot, in case something went wrong with tsec keygen.
 		_hos_eks_clear(mkey);

@@ -1295,7 +1295,7 @@ static int _scsi_inquiry(usbd_gadget_ums_t *ums, bulk_ctxt_t *bulk_ctxt)
 
 		// Vendor ID. Max 8 chars.
 		buf += 8;
-		strcpy((char *)buf, "hekate");
+		strcpy((char *)buf, "Enodia");
 
 		// Product ID. Max 16 chars.
 		buf += 8;
