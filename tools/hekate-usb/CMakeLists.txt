@@ -8,7 +8,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 find_package(Threads REQUIRED)
 
-add_library(hekate-usb-core STATIC scsi.cpp usb_bot.cpp sha256.cpp hekate.cpp)
+add_library(hekate-usb-core STATIC scsi.cpp usb_bot.cpp uart_dev.cpp sha256.cpp hekate.cpp)
 target_link_libraries(hekate-usb-core PUBLIC PkgConfig::LIBUSB Threads::Threads)
 target_compile_options(hekate-usb-core PRIVATE -Wall -Wextra -O2)
 target_include_directories(hekate-usb-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

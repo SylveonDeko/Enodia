@@ -106,6 +106,7 @@ void uart_init(u32 idx, u32 baud, u32 mode);
 void uart_wait_xfer(u32 idx, u32 which);
 void uart_send(u32 idx, const u8 *buf, u32 len);
 u32  uart_recv(u32 idx, u8 *buf, u32 len);
+bool uart_rx_ready(u32 idx);
 void uart_invert(u32 idx, bool enable, u32 invert_mask);
 void uart_set_mode(u32 idx, u32 mode);
 u32  uart_get_IIR(u32 idx);

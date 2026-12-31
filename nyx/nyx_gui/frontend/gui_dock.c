@@ -14,6 +14,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <string.h>
+
 #include <bdk.h>
 #include <display/dp.h>
 #include <power/bm92t36.h>
@@ -76,5 +78,5 @@ void nyx_dock_init()
 	if (fuse_read_hw_type() == FUSE_NX_HW_TYPE_HOAG)
 		return;
 
-	lv_task_create(_dock_poll, 10, LV_TASK_PRIO_LOW, NULL);
+	nyx_task_create(_dock_poll, 10, NULL);
 }

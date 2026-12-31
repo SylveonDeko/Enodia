@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2024 CTCaer
+ * Copyright (C) 2026 SylveonDeko
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -19,8 +20,7 @@
 
 #include <bdk.h>
 
-#include <libs/lv_conf.h>
-#include <libs/lvgl/lv_draw/lv_draw_img.h>
+#include <libs/lvgl/lvgl.h>
 
 #define HEKATE_LOGO
 
@@ -390,32 +390,35 @@ const u8 touch_cursor_map[] = {
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 };
 
-const lv_img_dsc_t touch_cursor = {
-	.header.always_zero = 0,
+const lv_image_dsc_t touch_cursor = {
+	.header.magic = LV_IMAGE_HEADER_MAGIC,
+	.header.cf = LV_COLOR_FORMAT_ARGB8888,
 	.header.w = 33,
 	.header.h = 33,
-	.data_size = 1089 * LV_IMG_PX_SIZE_ALPHA_BYTE,
-	.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA,
+	.header.stride = 33 * 4,
+	.data_size = 1089 * 4,
 	.data = touch_cursor_map,
 };
 
 #ifdef HEKATE_LOGO
 
-const lv_img_dsc_t hekate_logo = {
-	.header.always_zero = 0,
+const lv_image_dsc_t hekate_logo = {
+	.header.magic = LV_IMAGE_HEADER_MAGIC,
+	.header.cf = LV_COLOR_FORMAT_ARGB8888,
 	.header.w = 193,
 	.header.h = 76,
-	.data_size = 14668 * LV_IMG_PX_SIZE_ALPHA_BYTE,
-	.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA,
+	.header.stride = 193 * 4,
+	.data_size = 14668 * 4,
 	.data = (const uint8_t *)(NYX_RES_ADDR + 0x1D900),
 };
 
-const lv_img_dsc_t ctcaer_logo = {
-	.header.always_zero = 0,
+const lv_image_dsc_t ctcaer_logo = {
+	.header.magic = LV_IMAGE_HEADER_MAGIC,
+	.header.cf = LV_COLOR_FORMAT_ARGB8888,
 	.header.w = 147,
 	.header.h = 76,
-	.data_size = 11172 * LV_IMG_PX_SIZE_ALPHA_BYTE,
-	.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA,
+	.header.stride = 147 * 4,
+	.data_size = 11172 * 4,
 	.data = (const uint8_t *)(NYX_RES_ADDR + 0x2BF00),
 };
 

@@ -25,6 +25,10 @@
 #define SC_HEKATE_HASH        0xC3
 #define SC_HEKATE_ENTRIES     0xC4
 #define SC_HEKATE_SCREEN      0xC5
+#define SC_HEKATE_TOUCH       0xC6
+#define SC_HEKATE_PAD         0xC7
+#define SC_HEKATE_CHARGER     0xC8
+#define SC_HEKATE_TYPEC       0xC9
 
 #define HEKATE_USB_PROTO      3
 #define HEKATE_USB_TEXT_MAX   256
@@ -58,5 +62,13 @@ const char *usb_hekate_boot_entries();
 bool usb_hekate_action_valid(u32 action, u32 arg);
 void usb_hekate_set_screen(const void *fb);
 u32  usb_hekate_screen_copy(void *dst, u32 offset, u32 len);
+const char *usb_hekate_charger_text(u32 limit_idx);
+const char *usb_hekate_typec_text();
+//! Injected touch from the host. Returns -1 when idle, 1 while pressed and 0 once on release.
+void usb_hekate_set_touch(u32 x, u32 y, bool down);
+int  usb_hekate_get_touch(u32 *x, u32 *y);
+//! Joy-Con buttons held from the host, in the joycon report layout.
+void usb_hekate_set_pad(u32 buttons);
+u32  usb_hekate_get_pad();
 
 #endif

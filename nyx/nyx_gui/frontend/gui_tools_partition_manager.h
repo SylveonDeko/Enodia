@@ -17,7 +17,7 @@
 #ifndef _GUI_TOOLS_PART_MANAGER_H_
 #define _GUI_TOOLS_PART_MANAGER_H_
 
-lv_res_t create_window_sd_partition_manager(lv_obj_t *btn);
-lv_res_t create_window_emmc_partition_manager(lv_obj_t *btn);
+lv_result_t create_window_sd_partition_manager(lv_obj_t *btn);
+lv_result_t create_window_emmc_partition_manager(lv_obj_t *btn);
 
 #endif

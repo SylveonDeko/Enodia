@@ -19,6 +19,6 @@
 
 #include <libs/lvgl/lvgl.h>
 
-lv_res_t create_window_backup_restore_tool(lv_obj_t *btn);
+lv_result_t create_window_backup_restore_tool(lv_obj_t *btn);
 
 #endif

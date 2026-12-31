@@ -19,6 +19,9 @@
 #include <usb/usbd.h>
 #include <usb/usb_hekate.h>
 #include <memory_map.h>
+#include <mem/heap.h>
+#include <soc/uart.h>
+#include <soc/timer.h>
 
 #define CTRL_CBW_SIG      0x43425355
 #define CTRL_CSW_SIG      0x53425355
@@ -57,6 +60,33 @@ static usb_ops_t ctrl_ops;
 static u32 ctrl_state = CTRL_STATE_OFF;
 static u8 *ctrl_in_buf  = (u8 *)USB_EP_BULK_IN_BUF_ADDR;
 static u8 *ctrl_out_buf = (u8 *)USB_EP_BULK_OUT_BUF_ADDR;
+
+typedef struct _ctrl_io_t {
+	int  (*read)(u8 *buf, u32 len, u32 *got);
+	int  (*write)(const u8 *buf, u32 len, bool csw);
+	void (*stall)(bool to_host);
+} ctrl_io_t;
+
+static int _usb_io_read(u8 *buf, u32 len, u32 *got)
+{
+	return ctrl_ops.usb_device_ep1_out_read(buf, len, got, USB_XFER_SYNCED_DATA);
+}
+
+static int _usb_io_write(const u8 *buf, u32 len, bool csw)
+{
+	u32 sent = 0;
+	int res = ctrl_ops.usb_device_ep1_in_write((u8 *)buf, len, &sent, csw ? USB_XFER_SYNCED_CMD : USB_XFER_SYNCED_DATA);
+
+	return res ? res : (sent != len ? -1 : 0);
+}
+
+static void _usb_io_stall(bool to_host)
+{
+	ctrl_ops.usbd_set_ep_stall(to_host ? USB_EP_BULK_IN : USB_EP_BULK_OUT, USB_EP_CFG_STALL);
+}
+
+static const ctrl_io_t usb_io = { _usb_io_read, _usb_io_write, _usb_io_stall };
+static const ctrl_io_t *ctrl_io = &usb_io;
 
 static void _ctrl_status(usb_ctxt_t *usbs, bool connected)
 {
@@ -101,10 +131,7 @@ static void _ctrl_queue_cbw()
 
 static int _ctrl_send(u8 *buf, u32 len)
 {
-	u32 sent = 0;
-	int res = ctrl_ops.usb_device_ep1_in_write(buf, len, &sent, USB_XFER_SYNCED_DATA);
-
-	return res ? res : (sent != len ? -1 : 0);
+	return ctrl_io->write(buf, len, false);
 }
 
 static int _ctrl_send_csw(u32 tag, u32 residue, u8 status)
@@ -116,10 +143,7 @@ static int _ctrl_send_csw(u32 tag, u32 residue, u8 status)
 	csw->residue   = residue;
 	csw->status    = status;
 
-	u32 sent = 0;
-	int res = ctrl_ops.usb_device_ep1_in_write(ctrl_in_buf, CTRL_CSW_LEN, &sent, USB_XFER_SYNCED_CMD);
-
-	return res ? res : (sent != CTRL_CSW_LEN ? -1 : 0);
+	return ctrl_io->write(ctrl_in_buf, CTRL_CSW_LEN, true);
 }
 
 static bool _ctrl_handle_cbw(usb_ctxt_t *usbs, ctrl_cbw_t *cbw)
@@ -148,6 +172,21 @@ static bool _ctrl_handle_cbw(usb_ctxt_t *usbs, ctrl_cbw_t *cbw)
 		memcpy(ctrl_in_buf, usb_hekate_boot_entries(), size);
 		break;
 
+	case SC_HEKATE_CHARGER:
+		if (!to_host || len > CTRL_MAX_DATA)
+			goto unsupported;
+		usb_hekate_charger_text(cbw->cb[1]);
+		size = MIN(len, strlen(usb_hekate_charger_text(0)));
+		memcpy(ctrl_in_buf, usb_hekate_charger_text(0), size);
+		break;
+
+	case SC_HEKATE_TYPEC:
+		if (!to_host || len > CTRL_MAX_DATA)
+			goto unsupported;
+		size = MIN(len, strlen(usb_hekate_typec_text()));
+		memcpy(ctrl_in_buf, usb_hekate_typec_text(), size);
+		break;
+
 	case SC_HEKATE_SCREEN:
 		if (!to_host || len > HEKATE_USB_SCREEN_SZ)
 			goto unsupported;
@@ -156,13 +195,25 @@ static bool _ctrl_handle_cbw(usb_ctxt_t *usbs, ctrl_cbw_t *cbw)
 			goto unsupported;
 		break;
 
+	case SC_HEKATE_TOUCH:
+		if (len)
+			goto unsupported;
+		usb_hekate_set_touch((cbw->cb[2] << 8) | cbw->cb[3], (cbw->cb[4] << 8) | cbw->cb[5], cbw->cb[1]);
+		break;
+
+	case SC_HEKATE_PAD:
+		if (len)
+			goto unsupported;
+		usb_hekate_set_pad((cbw->cb[2] << 24) | (cbw->cb[3] << 16) | (cbw->cb[4] << 8) | cbw->cb[5]);
+		break;
+
 	case SC_HEKATE_TEXT:
 		if (to_host || len > HEKATE_USB_TEXT_MAX)
 			goto unsupported;
 		if (len)
 		{
 			u32 got = 0;
-			res = ctrl_ops.usb_device_ep1_out_read(ctrl_out_buf, len, &got, USB_XFER_SYNCED_DATA);
+			res = ctrl_io->read(ctrl_out_buf, len, &got);
 			if (res || got != len)
 				return false;
 			ctrl_out_buf[len] = 0;
@@ -187,7 +238,7 @@ static bool _ctrl_handle_cbw(usb_ctxt_t *usbs, ctrl_cbw_t *cbw)
 unsupported:
 		status = CTRL_STATUS_FAIL;
 		if (len)
-			ctrl_ops.usbd_set_ep_stall(to_host ? USB_EP_BULK_IN : USB_EP_BULK_OUT, USB_EP_CFG_STALL);
+			ctrl_io->stall(to_host);
 		len = 0;
 		break;
 	}
@@ -204,7 +255,8 @@ unsupported:
 	if (_ctrl_send_csw(cbw->tag, len - size, status))
 		return false;
 
-	_ctrl_status(usbs, true);
+	if (ctrl_io == &usb_io)
+		_ctrl_status(usbs, true);
 
 	return action;
 }
@@ -300,4 +352,116 @@ void usb_device_gadget_ctrl_end()
 
 	ctrl_ops.usbd_end(true, false);
 	ctrl_state = CTRL_STATE_OFF;
+}
+
+static u32  uart_ctrl_port;
+static bool uart_ctrl_on;
+static u8  *uart_in_buf;
+static u8  *uart_out_buf;
+
+static int _uart_io_read(u8 *buf, u32 len, u32 *got)
+{
+	u32 total = 0;
+	u32 idle  = 0;
+
+	while (total < len && idle < 4000)
+	{
+		u32 n = uart_recv(uart_ctrl_port, buf + total, len - total);
+		if (n)
+		{
+			total += n;
+			idle   = 0;
+		}
+		else
+			idle++;
+	}
+
+	if (got)
+		*got = total;
+
+	return total == len ? 0 : -1;
+}
+
+static int _uart_io_write(const u8 *buf, u32 len, bool csw)
+{
+	while (len)
+	{
+		u32 n = MIN(len, 64);
+		uart_send(uart_ctrl_port, buf, n);
+		uart_wait_xfer(uart_ctrl_port, UART_TX_IDLE);
+		msleep(1);
+		buf += n;
+		len -= n;
+	}
+
+	return 0;
+}
+
+static void _uart_io_stall(bool to_host)
+{
+}
+
+static const ctrl_io_t uart_io = { _uart_io_read, _uart_io_write, _uart_io_stall };
+
+void usb_device_gadget_ctrl_uart_start(u32 port)
+{
+	if (!uart_in_buf)
+		uart_in_buf = malloc(CTRL_MAX_DATA + 1);
+	if (!uart_out_buf)
+		uart_out_buf = malloc(CTRL_MAX_DATA + 1);
+
+	uart_ctrl_port = port;
+	uart_empty_fifo(port, UART_IIR_FCR_RX_CLR);
+	uart_ctrl_on = true;
+}
+
+void usb_device_gadget_ctrl_uart_end()
+{
+	uart_ctrl_on = false;
+}
+
+bool usb_device_gadget_ctrl_uart_poll(usb_ctxt_t *usbs)
+{
+	if (!uart_ctrl_on || !uart_rx_ready(uart_ctrl_port))
+		return false;
+
+	u8 *usb_in  = ctrl_in_buf;
+	u8 *usb_out = ctrl_out_buf;
+	ctrl_in_buf  = uart_in_buf;
+	ctrl_out_buf = uart_out_buf;
+	ctrl_io = &uart_io;
+
+	bool action = false;
+	u32  got    = 0;
+	ctrl_cbw_t cbw;
+
+	_uart_io_read(ctrl_out_buf, CTRL_CBW_LEN, &got);
+	memcpy(&cbw, ctrl_out_buf, CTRL_CBW_LEN);
+	if (got == CTRL_CBW_LEN && cbw.signature == CTRL_CBW_SIG)
+		action = _ctrl_handle_cbw(usbs, &cbw);
+	else
+		uart_empty_fifo(uart_ctrl_port, UART_IIR_FCR_RX_CLR);
+
+	ctrl_io = &usb_io;
+	ctrl_in_buf  = usb_in;
+	ctrl_out_buf = usb_out;
+
+	return action;
+}
+
+u32 usb_device_gadget_ctrl_uart_state()
+{
+	return uart_ctrl_on ? (1 | (uart_rx_ready(uart_ctrl_port) ? 2 : 0)) : 0;
+}
+
+static u32 ctrl_debug;
+
+void usb_device_gadget_ctrl_set_debug(u32 flags)
+{
+	ctrl_debug = flags;
+}
+
+u32 usb_device_gadget_ctrl_get_debug()
+{
+	return ctrl_debug;
 }

@@ -32,7 +32,6 @@
 #include <soc/t210.h>
 
 // For disabling driver when logging is enabled.
-#include <libs/lv_conf.h>
 
 #define JC_WIRED_SND_MAGIC "\x19\x01\x03"  // Type, Destination, Group.
 #define JC_WIRED_RCV_MAGIC "\x19\x81\x03"  // Type, Destination, Group.
@@ -511,12 +510,21 @@ static void _jc_power_supply(u8 uart, bool enable)
 	}
 }
 
+static bool jc_r_rail_reserved;
+
+void jc_reserve_right_rail(bool reserve)
+{
+	jc_r_rail_reserved = reserve;
+}
+
 static void _jc_rail_detect()
 {
 	// Turn on Joy-Con detect. (UARTB/C TX). UART CTS also if HW flow control and irq is enabled.
-	PINMUX_AUX(PINMUX_AUX_UART2_TX) = PINMUX_INPUT_ENABLE;
+	if (!jc_r_rail_reserved)
+		PINMUX_AUX(PINMUX_AUX_UART2_TX) = PINMUX_INPUT_ENABLE;
 	PINMUX_AUX(PINMUX_AUX_UART3_TX) = PINMUX_INPUT_ENABLE;
-	gpio_direction_input(GPIO_PORT_G, GPIO_PIN_0);
+	if (!jc_r_rail_reserved)
+		gpio_direction_input(GPIO_PORT_G, GPIO_PIN_0);
 	gpio_direction_input(GPIO_PORT_D, GPIO_PIN_1);
 	usleep(20);
 
@@ -525,13 +533,15 @@ static void _jc_rail_detect()
 	(void)gpio_read(GPIO_PORT_E, GPIO_PIN_6);
 
 	// Read H6/E6 which are shared with UART TX pins.
-	jc_r.detected = !gpio_read(GPIO_PORT_H, GPIO_PIN_6);
+	jc_r.detected = !jc_r_rail_reserved && !gpio_read(GPIO_PORT_H, GPIO_PIN_6);
 	jc_l.detected = !gpio_read(GPIO_PORT_E, GPIO_PIN_6);
 
 	// Turn off Joy-Con detect. (UARTB/C TX).
-	PINMUX_AUX(PINMUX_AUX_UART2_TX) = 0;
+	if (!jc_r_rail_reserved)
+		PINMUX_AUX(PINMUX_AUX_UART2_TX) = 0;
 	PINMUX_AUX(PINMUX_AUX_UART3_TX) = 0;
-	gpio_config(GPIO_PORT_G, GPIO_PIN_0, GPIO_MODE_SPIO);
+	if (!jc_r_rail_reserved)
+		gpio_config(GPIO_PORT_G, GPIO_PIN_0, GPIO_MODE_SPIO);
 	gpio_config(GPIO_PORT_D, GPIO_PIN_1, GPIO_MODE_SPIO);
 	usleep(20);
 }
@@ -1563,20 +1573,22 @@ void jc_init_hw()
 #if 0 // Already set by hw init.
 	// Set Joy-Con IsAttached pinmux. Shared with UARTB/UARTC TX.
 	PINMUX_AUX(PINMUX_AUX_GPIO_PE6) = PINMUX_INPUT_ENABLE | PINMUX_TRISTATE;
-	PINMUX_AUX(PINMUX_AUX_GPIO_PH6) = PINMUX_INPUT_ENABLE | PINMUX_TRISTATE;
+	if (!jc_r_rail_reserved)
+		PINMUX_AUX(PINMUX_AUX_GPIO_PH6) = PINMUX_INPUT_ENABLE | PINMUX_TRISTATE;
 
 	// Set Joy-Con IsAttached mode. Shared with UARTB/UARTC TX.
 	gpio_config(GPIO_PORT_E, GPIO_PIN_6, GPIO_MODE_GPIO);
-	gpio_config(GPIO_PORT_H, GPIO_PIN_6, GPIO_MODE_GPIO);
+	if (!jc_r_rail_reserved)
+		gpio_config(GPIO_PORT_H, GPIO_PIN_6, GPIO_MODE_GPIO);
 #endif
 
 	// Configure pinmuxing for UART B and C.
-	if (!jc_gamepad.sio_mode)
+	if (!jc_gamepad.sio_mode && !jc_r_rail_reserved)
 		pinmux_config_uart(UART_B);
 	pinmux_config_uart(UART_C);
 
 	// Enable UART B and C clocks.
-	if (!jc_gamepad.sio_mode)
+	if (!jc_gamepad.sio_mode && !jc_r_rail_reserved)
 		clock_enable_uart(UART_B);
 	clock_enable_uart(UART_C);
 

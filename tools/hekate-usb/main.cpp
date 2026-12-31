@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "hekate.hpp"
@@ -29,7 +30,7 @@ namespace {
 void usage()
 {
 	std::fprintf(stderr,
-		"hekate-usb [-d /dev/sdX] <command>\n"
+		"hekate-usb [-d /dev/sdX] [-u /dev/ttyUSBx] <command>\n"
 		"  info\n"
 		"  entries\n"
 		"  text <message>\n"
@@ -37,6 +38,8 @@ void usage()
 		"  launch <index> [more]\n"
 		"  ums <sd|boot0|boot1|gpp|emu-boot0|emu-boot1|emu-gpp> [rw]   (eMMC targets are read only unless rw)\n"
 		"  screenshot [file.bmp]\n"
+		"  tap <x> <y> [hold ms]\n"
+		"  pad <a|b|x|y|up|down|left|right|l|r|plus|minus> [hold ms]\n"
 		"  hash <lba> <sectors>\n"
 		"  backup <file> [--lba N] [--sectors N] [--split] [--verify]\n"
 		"  restore <file...> [--lba N] [--verify]\n");
@@ -54,10 +57,13 @@ int report(HekateDevice &dev, bool ok)
 int main(int argc, char **argv)
 {
 	std::string path;
+	std::string tty;
 	std::vector<std::string> args;
 	for (int i = 1; i < argc; i++)
 	{
-		if (!std::strcmp(argv[i], "-d") && i + 1 < argc)
+		if (!std::strcmp(argv[i], "-u") && i + 1 < argc)
+			tty = argv[++i];
+		else if (!std::strcmp(argv[i], "-d") && i + 1 < argc)
 			path = argv[++i];
 		else
 			args.emplace_back(argv[i]);
@@ -69,7 +75,7 @@ int main(int argc, char **argv)
 	}
 
 	HekateDevice dev;
-	if (!dev.open(path))
+	if (!(tty.empty() ? dev.open(path) : dev.openUart(tty)))
 	{
 		std::fprintf(stderr, "%s\n", dev.lastError().c_str());
 		return 1;
@@ -86,6 +92,28 @@ int main(int argc, char **argv)
 		std::printf("lun         %s, %llu MB, %s\n", i.lunName().c_str(), (unsigned long long)i.lunSectors / 2048, i.lunRo ? "read only" : "read write");
 		std::printf("sd          %llu MB\n", (unsigned long long)i.sdSectors / 2048);
 		std::printf("emmc        %llu MB, serial %08X\n", (unsigned long long)i.emmcSectors / 2048, i.emmcSerial);
+		return 0;
+	}
+	if (cmd == "charger")
+	{
+		static const unsigned limits[] = { 100, 150, 500, 900, 1200, 1500, 2000, 3000 };
+		unsigned idx = 0;
+		if (args.size() > 1)
+			for (unsigned i = 0; i < 8; i++)
+				if (std::stoul(args[1]) == limits[i])
+					idx = i + 1;
+		std::string text;
+		if (!dev.charger(text, idx))
+			return report(dev, false);
+		std::printf("%s", text.c_str());
+		return 0;
+	}
+	if (cmd == "typec")
+	{
+		std::string text;
+		if (!dev.typec(text))
+			return report(dev, false);
+		std::printf("%s", text.c_str());
 		return 0;
 	}
 	if (cmd == "entries")
@@ -144,6 +172,37 @@ int main(int argc, char **argv)
 		}
 		std::printf("%s\n", file.c_str());
 		return 0;
+	}
+	if (cmd == "pad" && args.size() > 1)
+	{
+		static const struct { const char *name; uint32_t bit; } keys[] = {
+			{ "y", 0 }, { "x", 1 }, { "b", 2 }, { "a", 3 }, { "r", 6 }, { "minus", 8 }, { "plus", 9 },
+			{ "down", 16 }, { "up", 17 }, { "right", 18 }, { "left", 19 }, { "l", 22 }
+		};
+		uint32_t buttons = 0;
+		for (const auto &k : keys)
+			if (args[1] == k.name)
+				buttons = 1u << k.bit;
+		if (!buttons)
+		{
+			usage();
+			return 1;
+		}
+		int hold = args.size() > 2 ? std::atoi(args[2].c_str()) : 100;
+		if (!dev.pad(buttons))
+			return report(dev, false);
+		std::this_thread::sleep_for(std::chrono::milliseconds(hold));
+		return report(dev, dev.pad(0));
+	}
+	if (cmd == "tap" && args.size() > 2)
+	{
+		uint16_t x = (uint16_t)std::atoi(args[1].c_str());
+		uint16_t y = (uint16_t)std::atoi(args[2].c_str());
+		int hold = args.size() > 3 ? std::atoi(args[3].c_str()) : 100;
+		if (!dev.touch(x, y, true))
+			return report(dev, false);
+		std::this_thread::sleep_for(std::chrono::milliseconds(hold));
+		return report(dev, dev.touch(x, y, false));
 	}
 	if (cmd == "hash" && args.size() > 2)
 	{

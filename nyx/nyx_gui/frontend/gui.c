@@ -16,6 +16,7 @@
  */
 
 #include <stdlib.h>
+#include <string.h>
 
 #include <bdk.h>
 
@@ -26,46 +27,46 @@
 #include "gui_options.h"
 #include "gui_bt.h"
 #include "gui_dock.h"
-#include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
 #include "../gfx/logos-gui.h"
 
 #include "../config.h"
 #include <soc/nyx64.h>
-#ifdef __aarch64__
 #include <arch64.h>
-#endif
+#include <display/dp.h>
 #include <usb/usb_hekate.h>
 #include <libs/fatfs/ff.h>
+
+#define NYX_INDEV_READ_PERIOD LV_DEF_REFR_PERIOD
+#define NYX_FADE_TIME         150
+#define NYX_HEADER_HEIGHT     64
+#define NYX_FOOTER_HEIGHT     64
+#define NYX_WIN_HEIGHT        656
+#define NYX_UFLAG_WIN         0
 
 extern volatile boot_cfg_t *b_cfg;
 extern volatile nyx_storage_t *nyx_str;
 
-extern lv_res_t launch_payload(lv_obj_t *list);
+extern lv_result_t launch_payload(lv_obj_t *btn);
 
 static bool disp_init_done = false;
 static vic_surface_t vic_sfc;
 static bool do_auto_reload = false;
+static lv_display_t *nyx_disp;
+static void *fb_front = (void *)NYX_FB2_ADDRESS;
 
-lv_style_t hint_small_style;
-lv_style_t hint_small_style_white;
-lv_style_t monospace_text;
+static bool _obj_is_win(lv_obj_t *obj);
+static void _nav_stop();
 
 lv_obj_t *payload_list;
 lv_obj_t *autorcm_btn;
 lv_obj_t *close_btn;
 
-lv_img_dsc_t *icon_switch;
-lv_img_dsc_t *icon_payload;
-lv_img_dsc_t *icon_lakka;
+lv_image_dsc_t *icon_switch;
+lv_image_dsc_t *icon_payload;
+lv_image_dsc_t *icon_lakka;
 
-lv_img_dsc_t *hekate_bg;
-
-lv_style_t btn_transp_rel, btn_transp_pr, btn_transp_tgl_rel, btn_transp_tgl_pr, btn_transp_ina;
-lv_style_t ddlist_transp_bg, ddlist_transp_sel;
-lv_style_t tabview_btn_pr, tabview_btn_tgl_pr;
-
-lv_style_t mbox_darken;
+lv_image_dsc_t *hekate_bg;
 
 char *text_color;
 
@@ -73,11 +74,11 @@ typedef struct _jc_lv_driver_t
 {
 	lv_indev_t *indev_jc;
 	lv_indev_t *indev_touch;
-// LV_INDEV_READ_PERIOD * JC_CAL_MAX_STEPS = 264 ms.
-#define JC_CAL_MAX_STEPS (264 / LV_INDEV_READ_PERIOD)
+// NYX_INDEV_READ_PERIOD * JC_CAL_MAX_STEPS = 264 ms.
+#define JC_CAL_MAX_STEPS (264 / NYX_INDEV_READ_PERIOD)
 
 // Cursor speed is per input read, so keep it constant per second.
-#define JC_CURSOR_DIV    (30 * 33 / LV_INDEV_READ_PERIOD)
+#define JC_CURSOR_DIV    (30 * 33 / NYX_INDEV_READ_PERIOD)
 	u32 calibration_step;
 	u16 cx_max;
 	u16 cx_min;
@@ -97,10 +98,603 @@ static jc_lv_driver_t jc_drv_ctx;
 
 gui_status_bar_ctx status_bar;
 
+typedef struct _nyx_task_t
+{
+	void (*cb)(void *param);
+	void *param;
+	u32 period;
+	u32 last_run;
+	bool once;
+} nyx_task_t;
+
+static void _task_run(lv_timer_t *timer)
+{
+	nyx_task_t *task = lv_timer_get_user_data(timer);
+
+	task->last_run = lv_tick_get();
+
+	bool once = task->once;
+	void (*cb)(void *param) = task->cb;
+	void *param = task->param;
+
+	if (once)
+		free(task);
+
+	cb(param);
+}
+
+lv_timer_t *nyx_task_create(void (*cb)(void *param), u32 period, void *param)
+{
+	nyx_task_t *task = zalloc(sizeof(nyx_task_t));
+	task->cb = cb;
+	task->param = param;
+	task->period = period;
+	task->last_run = lv_tick_get();
+
+	return lv_timer_create(_task_run, period, task);
+}
+
+void nyx_task_once(void (*cb)(void *param), void *param)
+{
+	lv_timer_t *timer = nyx_task_create(cb, 0, param);
+	nyx_task_t *task = lv_timer_get_user_data(timer);
+
+	task->once = true;
+	lv_timer_set_repeat_count(timer, 1);
+	lv_timer_ready(timer);
+}
+
+void nyx_task_del(lv_timer_t *timer)
+{
+	if (!timer)
+		return;
+
+	free(lv_timer_get_user_data(timer));
+	lv_timer_delete(timer);
+}
+
+static lv_obj_t *fading[8];
+
+static void _fade_exec(void *obj, int32_t opa)
+{
+	lv_obj_set_style_opa(obj, opa, 0);
+}
+
+static void _fade_done(lv_anim_t *anim)
+{
+	lv_obj_t *obj = lv_anim_get_user_data(anim);
+
+	for (u32 i = 0; i < ARRAY_SIZE(fading); i++)
+		if (fading[i] == obj)
+			fading[i] = NULL;
+}
+
+static void _fade_in(lv_obj_t *obj)
+{
+	u32 slot = 0;
+	for (; slot < ARRAY_SIZE(fading) - 1; slot++)
+		if (!fading[slot])
+			break;
+	fading[slot] = obj;
+
+	lv_anim_t anim;
+	lv_anim_init(&anim);
+	lv_anim_set_var(&anim, obj);
+	lv_anim_set_user_data(&anim, obj);
+	lv_anim_set_values(&anim, LV_OPA_TRANSP, LV_OPA_COVER);
+	lv_anim_set_duration(&anim, NYX_FADE_TIME);
+	lv_anim_set_exec_cb(&anim, _fade_exec);
+	lv_anim_set_path_cb(&anim, lv_anim_path_ease_out);
+	lv_anim_set_deleted_cb(&anim, _fade_done);
+	lv_obj_set_style_opa(obj, LV_OPA_TRANSP, 0);
+	lv_anim_start(&anim);
+}
+
+// Show the final state of anything still fading in, the caller is about to block.
+static void _fade_finish()
+{
+	for (u32 i = 0; i < ARRAY_SIZE(fading); i++)
+	{
+		lv_obj_t *obj = fading[i];
+		if (!obj)
+			continue;
+
+		fading[i] = NULL;
+		lv_anim_delete(obj, _fade_exec);
+		lv_obj_set_style_opa(obj, LV_OPA_COVER, 0);
+	}
+}
+
+static void _action_event(lv_event_t *e)
+{
+	nyx_action_t action = lv_event_get_user_data(e);
+
+	action(lv_event_get_current_target_obj(e));
+}
+
+void nyx_obj_set_action(lv_obj_t *obj, nyx_action_t action)
+{
+	lv_obj_remove_event_cb(obj, _action_event);
+	if (action)
+		lv_obj_add_event_cb(obj, _action_event, LV_EVENT_CLICKED, action);
+}
+
+static void _long_action_event(lv_event_t *e)
+{
+	nyx_action_t action = lv_event_get_user_data(e);
+
+	action(lv_event_get_current_target_obj(e));
+}
+
+static void _change_action_event(lv_event_t *e)
+{
+	nyx_action_t action = lv_event_get_user_data(e);
+
+	action(lv_event_get_current_target_obj(e));
+}
+
+void nyx_obj_set_change_action(lv_obj_t *obj, nyx_action_t action)
+{
+	lv_obj_remove_event_cb(obj, _change_action_event);
+	if (action)
+		lv_obj_add_event_cb(obj, _change_action_event, LV_EVENT_VALUE_CHANGED, action);
+}
+
+void nyx_obj_set_long_action(lv_obj_t *obj, nyx_action_t action)
+{
+	nyx_action_t click_action = nyx_obj_get_action(obj);
+
+	lv_obj_remove_event_cb(obj, _action_event);
+	if (click_action)
+		lv_obj_add_event_cb(obj, _action_event, LV_EVENT_SHORT_CLICKED, click_action);
+
+	lv_obj_add_event_cb(obj, _long_action_event, LV_EVENT_LONG_PRESSED, action);
+}
+
+void nyx_btn_bg_transp(lv_obj_t *btn)
+{
+	if (!hekate_bg)
+		return;
+
+	lv_obj_add_style(btn, &nyx_st.transp_btn, 0);
+	lv_obj_add_style(btn, &nyx_st.transp_btn_pr, LV_STATE_PRESSED);
+}
+
+void nyx_btn_set_primary(lv_obj_t *btn)
+{
+	lv_obj_set_style_bg_color(btn, nyx_pal.accent, 0);
+	lv_obj_set_style_bg_color(btn, nyx_pal.accent_dark, LV_STATE_PRESSED);
+	lv_obj_set_style_text_color(btn, lv_color_black(), 0);
+}
+
+nyx_action_t nyx_obj_get_action(lv_obj_t *obj)
+{
+	u32 cnt = lv_obj_get_event_count(obj);
+	for (u32 i = 0; i < cnt; i++)
+	{
+		lv_event_dsc_t *dsc = lv_obj_get_event_dsc(obj, i);
+		if (lv_event_dsc_get_cb(dsc) == _action_event)
+			return lv_event_dsc_get_user_data(dsc);
+	}
+
+	return NULL;
+}
+
+void nyx_obj_set_idx(lv_obj_t *obj, u32 idx)
+{
+	lv_obj_set_user_data(obj, (void *)(uptr)idx);
+}
+
+u32 nyx_obj_get_idx(lv_obj_t *obj)
+{
+	return (u32)(uptr)lv_obj_get_user_data(obj);
+}
+
+lv_obj_t *nyx_label_create(lv_obj_t *parent, const char *text)
+{
+	lv_obj_t *label = lv_label_create(parent);
+	lv_label_set_recolor(label, true);
+	if (text)
+		lv_label_set_text(label, text);
+
+	return label;
+}
+
+lv_obj_t *nyx_cont_create(lv_obj_t *parent)
+{
+	lv_obj_t *cont = lv_obj_create(parent);
+	lv_obj_set_scrollable(cont, false);
+	lv_obj_set_size(cont, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+
+	return cont;
+}
+
+lv_obj_t *nyx_line_create(lv_obj_t *parent, int32_t width, int32_t height)
+{
+	lv_obj_t *line = lv_obj_create(parent);
+	lv_obj_set_scrollable(line, false);
+	lv_obj_set_clickable(line, false);
+	lv_obj_set_size(line, width, height);
+	lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(line, nyx_pal.line, 0);
+
+	return line;
+}
+
+lv_obj_t *nyx_btn_create(lv_obj_t *parent, const char *text, nyx_action_t action)
+{
+	lv_obj_t *btn = lv_button_create(parent);
+	lv_obj_t *label = nyx_label_create(btn, text);
+	lv_obj_center(label);
+
+	nyx_obj_set_action(btn, action);
+
+	return btn;
+}
+
+lv_obj_t *nyx_btn_get_label(lv_obj_t *btn)
+{
+	return lv_obj_get_child(btn, 0);
+}
+
+//! Joins the line breaks that are inside a sentence, so the text wraps to the width it gets.
+static void _hint_reflow(char *text)
+{
+	for (char *p = strchr(text, '\n'); p; p = strchr(p + 1, '\n'))
+	{
+		if (!p[1])
+		{
+			*p = 0;
+			break;
+		}
+
+		char *prev = p;
+		while (prev > text && (prev[-1] == '#' || prev[-1] == ' '))
+			prev--;
+		char last = prev > text ? prev[-1] : '\n';
+
+		char *next = p + 1;
+		if (*next == '#' && next[1] != '#' && strlen(next) > 8)
+			next += 8;
+		while (*next == '#' || *next == ' ')
+			next++;
+
+		char *eol = strchr(next, '\n');
+		char *colon = strchr(next, ':');
+		bool kv_line = colon && (!eol || colon < eol);
+
+		if ((*next >= 'a' && *next <= 'z') || last == ',' || (last >= 'a' && last <= 'z' && !kv_line))
+			*p = ' ';
+	}
+}
+
+lv_obj_t *nyx_hint_create(lv_obj_t *parent, const char *text)
+{
+	lv_obj_t *label = nyx_label_create(parent, NULL);
+	lv_obj_add_style(label, &nyx_st.hint, 0);
+
+	if (lv_obj_get_style_flex_flow(parent, 0) == LV_FLEX_FLOW_ROW)
+	{
+		lv_obj_set_width(label, 0);
+		lv_obj_set_flex_grow(label, 1);
+	}
+	else
+		lv_obj_set_width(label, LV_PCT(100));
+
+	if (text)
+	{
+		char *buf = malloc(strlen(text) + 1);
+		strcpy(buf, text);
+		_hint_reflow(buf);
+		lv_label_set_text(label, buf);
+		free(buf);
+	}
+
+	return label;
+}
+
+lv_obj_t *nyx_section_create(lv_obj_t *parent, const char *title, int32_t width)
+{
+	lv_obj_t *section = lv_obj_create(parent);
+	lv_obj_set_scrollable(section, false);
+	lv_obj_set_size(section, width, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(section, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(section, LV_DPI / 7, 0);
+
+	if (title)
+	{
+		nyx_label_create(section, title);
+		lv_obj_t *line = nyx_line_create(section, LV_PCT(100), 1);
+		lv_obj_set_style_margin_bottom(line, LV_DPI / 10, 0);
+	}
+
+	return section;
+}
+
+void nyx_bar_set_colors(lv_obj_t *bar, lv_color_t bg, lv_color_t ind)
+{
+	lv_obj_set_style_bg_color(bar, bg, LV_PART_MAIN);
+	lv_obj_set_style_bg_color(bar, ind, LV_PART_INDICATOR);
+}
+
+lv_obj_t *nyx_list_create(lv_obj_t *parent)
+{
+	lv_obj_t *list = lv_obj_create(parent);
+	lv_obj_add_style(list, &nyx_st.list, 0);
+	lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_scroll_dir(list, LV_DIR_VER);
+
+	return list;
+}
+
+lv_obj_t *nyx_list_add(lv_obj_t *list, const char *symbol, const char *text, nyx_action_t action)
+{
+	lv_obj_t *btn = lv_button_create(list);
+	lv_obj_add_style(btn, &nyx_st.list_btn, 0);
+	lv_obj_add_style(btn, &nyx_st.list_btn_pr, LV_STATE_PRESSED);
+	lv_obj_add_style(btn, &nyx_st.list_btn_chk, LV_STATE_CHECKED);
+	lv_obj_set_size(btn, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	if (symbol)
+		lv_label_set_text(lv_label_create(btn), symbol);
+
+	lv_obj_t *label = nyx_label_create(btn, text);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_flex_grow(label, 1);
+
+	nyx_obj_set_action(btn, action);
+
+	return btn;
+}
+
+const char *nyx_list_get_btn_text(lv_obj_t *btn)
+{
+	return lv_label_get_text(lv_obj_get_child(btn, -1));
+}
+
+static void _mbox_btn_event(lv_event_t *e)
+{
+	lv_obj_t *btn = lv_event_get_current_target_obj(e);
+	lv_obj_t *mbox = nyx_mbox_from_obj(btn);
+	nyx_mbox_action_t action = lv_event_get_user_data(e);
+
+	if (action)
+		action(mbox, nyx_obj_get_idx(btn));
+	else
+		nyx_mbox_close(mbox);
+}
+
+lv_obj_t *nyx_mbox_from_obj(lv_obj_t *obj)
+{
+	while (obj && !lv_obj_check_type(obj, &lv_msgbox_class))
+		obj = lv_obj_get_parent(obj);
+
+	return obj;
+}
+
+lv_obj_t *nyx_mbox_get_content(lv_obj_t *mbox)
+{
+	return lv_msgbox_get_content(mbox);
+}
+
+lv_obj_t *nyx_mbox_get_label(lv_obj_t *mbox)
+{
+	lv_obj_t *child = lv_obj_get_child(lv_msgbox_get_content(mbox), 0);
+	if (child && lv_obj_check_type(child, &lv_label_class))
+		return child;
+
+	return NULL;
+}
+
+//! Moves a leading "#RRGGBB Title#" line that is followed by a blank line into the box header.
+static const char *_mbox_split_title(lv_obj_t *mbox, const char *text)
+{
+	if (!text || text[0] != '#' || strlen(text) < 12 || text[7] != ' ')
+		return text;
+
+	const char *end = strchr(text + 8, '#');
+	if (!end || end[1] != '\n' || end[2] != '\n' || end - (text + 8) > 60)
+		return text;
+
+	char title[64];
+	u32 len = end - (text + 8);
+	memcpy(title, text + 8, len);
+	title[len] = 0;
+
+	lv_obj_t *lbl = lv_msgbox_add_title(mbox, title);
+	lv_obj_set_height(lv_msgbox_get_header(mbox), LV_SIZE_CONTENT);
+	char color[7];
+	memcpy(color, text + 1, 6);
+	color[6] = 0;
+	lv_obj_set_style_text_color(lbl, lv_color_hex(strtol(color, NULL, 16)), 0);
+
+	return end + 3;
+}
+
+void nyx_mbox_set_text(lv_obj_t *mbox, const char *text)
+{
+	text = _mbox_split_title(mbox, text);
+	lv_obj_t *label = nyx_mbox_get_label(mbox);
+	if (!label)
+	{
+		label = lv_msgbox_add_text(mbox, text);
+		lv_label_set_recolor(label, true);
+		lv_obj_move_to_index(label, 0);
+	}
+	else
+		lv_label_set_text(label, text);
+}
+
+static bool _text_has_any(const char *text, const char * const *words)
+{
+	for (u32 i = 0; words[i]; i++)
+		if (strstr(text, words[i]))
+			return true;
+
+	return false;
+}
+
+//! Destructive choices turn red. A single remaining choice next to Cancel or Close becomes the primary one.
+static void _mbox_style_btns(lv_obj_t *footer)
+{
+	static const char * const neutral[] = { "Cancel", "Close", "Do not", "No", NULL };
+	static const char * const danger[]  = { "Power Off", "Format", "Flash", "Wipe", "Delete", "Erase", "Start", "Fix RAW", NULL };
+
+	lv_obj_t *primary = NULL;
+	u32 choices = 0;
+
+	for (u32 i = 0; footer && i < lv_obj_get_child_count(footer); i++)
+	{
+		lv_obj_t *btn = lv_obj_get_child(footer, i);
+		const char *text = lv_label_get_text(lv_obj_get_child(btn, 0));
+
+		if (_text_has_any(text, neutral))
+			continue;
+
+		if (_text_has_any(text, danger))
+		{
+			lv_obj_set_style_bg_color(btn, COLOR_DANGER, 0);
+			lv_obj_set_style_bg_color(btn, COLOR_DANGER_PR, LV_STATE_PRESSED);
+			lv_obj_set_style_text_color(btn, lv_color_white(), 0);
+			choices += 2;
+			continue;
+		}
+
+		primary = btn;
+		choices++;
+	}
+
+	if (choices == 1 && primary)
+		nyx_btn_set_primary(primary);
+}
+
+void nyx_mbox_add_btns(lv_obj_t *mbox, const char * const *btn_map, nyx_mbox_action_t action)
+{
+	lv_obj_t *footer = lv_msgbox_get_footer(mbox);
+	if (footer)
+		lv_obj_clean(footer);
+
+	for (u32 i = 0; btn_map[i][0]; i++)
+	{
+		const char *txt = btn_map[i];
+		u8 ctrl = 0;
+
+		if (((u8)txt[0] & 0xC0) == 0x80)
+		{
+			ctrl = txt[0];
+			txt++;
+		}
+
+		if ((ctrl & 0x08) || !txt[0])
+			continue;
+
+		lv_obj_t *btn = lv_msgbox_add_footer_button(mbox, txt);
+		nyx_obj_set_idx(btn, i);
+		lv_obj_add_event_cb(btn, _mbox_btn_event, LV_EVENT_CLICKED, action);
+
+		if (ctrl & 0x20)
+			lv_obj_set_disabled(btn, true);
+	}
+
+	_mbox_style_btns(footer ? footer : lv_msgbox_get_footer(mbox));
+}
+
+lv_obj_t *nyx_mbox_create(const char *text, const char * const *btn_map, nyx_mbox_action_t action, int32_t width)
+{
+	lv_obj_t *mbox = lv_msgbox_create(NULL);
+	lv_obj_set_width(mbox, width);
+
+	lv_obj_t *content = lv_msgbox_get_content(mbox);
+	lv_obj_set_flex_align(content, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	if (text)
+		nyx_mbox_set_text(mbox, text);
+
+	if (btn_map)
+		nyx_mbox_add_btns(mbox, btn_map, action);
+
+	_fade_in(lv_obj_get_parent(mbox));
+
+	return mbox;
+}
+
+void nyx_mbox_close(lv_obj_t *mbox)
+{
+	lv_msgbox_close(mbox);
+}
+
+lv_result_t nyx_mbox_close_action(lv_obj_t *mbox, u32 btn_idx)
+{
+	nyx_mbox_close(mbox);
+
+	return LV_RESULT_INVALID;
+}
+
+void nyx_mbox_auto_close(lv_obj_t *mbox, u32 delay_ms)
+{
+	lv_obj_t *parent = lv_obj_get_parent(mbox);
+
+	if (lv_obj_check_type(parent, &lv_msgbox_backdrop_class))
+		lv_obj_delete_delayed(parent, delay_ms);
+	else
+		lv_obj_delete_delayed(mbox, delay_ms);
+}
+
+static void _toast_opa(void *obj, int32_t v)
+{
+	lv_obj_set_style_opa(obj, v, 0);
+}
+
+static void _toast_done(lv_anim_t *a)
+{
+	lv_obj_delete(a->var);
+}
+
+void nyx_toast(const char *text)
+{
+	lv_obj_t *toast = lv_obj_create(lv_layer_top());
+	lv_obj_set_clickable(toast, false);
+	lv_obj_set_scrollable(toast, false);
+	lv_obj_set_size(toast, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(toast, LV_OPA_COVER, 0);
+	lv_obj_set_style_bg_color(toast, nyx_pal.bg_lighter, 0);
+	lv_obj_set_style_radius(toast, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_pad_hor(toast, LV_DPI / 4, 0);
+	lv_obj_set_style_pad_ver(toast, LV_DPI / 8, 0);
+	lv_obj_set_style_shadow_width(toast, 24, 0);
+	lv_obj_set_style_shadow_opa(toast, LV_OPA_60, 0);
+	lv_obj_set_style_opa(toast, LV_OPA_TRANSP, 0);
+	lv_obj_align(toast, LV_ALIGN_BOTTOM_MID, 0, -(LV_VER_RES - NYX_WIN_HEIGHT) - NYX_FOOTER_HEIGHT - LV_DPI / 6);
+
+	nyx_label_create(toast, text);
+
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, toast);
+	lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
+	lv_anim_set_duration(&a, 200);
+	lv_anim_set_reverse_delay(&a, 2200);
+	lv_anim_set_reverse_duration(&a, 300);
+	lv_anim_set_exec_cb(&a, _toast_opa);
+	lv_anim_set_completed_cb(&a, _toast_done);
+	lv_anim_start(&a);
+}
+
+static lv_obj_t *_nyx_notify_create(const char *text)
+{
+	lv_obj_t *mbox = lv_msgbox_create(lv_layer_top());
+	lv_obj_set_width(mbox, LV_DPI * 4);
+	lv_obj_align(mbox, LV_ALIGN_TOP_LEFT, 0, 0);
+	nyx_mbox_set_text(mbox, text);
+
+	return mbox;
+}
+
 static void _nyx_disp_init()
 {
-
-	vic_sfc.src_buf  = NYX_FB2_ADDRESS;
+	vic_sfc.src_buf  = (u32)(uptr)fb_front;
 	vic_sfc.dst_buf  = NYX_FB_ADDRESS;
 	vic_sfc.width    = 1280;
 	vic_sfc.height   = 720;
@@ -126,6 +720,39 @@ static void _nyx_disp_init()
 
 	// Switch back the backlight.
 	display_backlight_brightness(h_cfg.backlight - 20, 1000);
+}
+
+static void _disp_flush(lv_display_t *disp, const lv_area_t *area, u8 *px_map)
+{
+	static u32 fb_back = NYX_FB3_ADDRESS;
+
+	if (!lv_display_flush_is_last(disp))
+		goto out;
+
+	fb_front = px_map;
+	usb_hekate_set_screen(fb_front);
+
+	if (!disp_init_done)
+	{
+		disp_init_done = true;
+		_nyx_disp_init();
+		goto out;
+	}
+
+	// Rotate to the back framebuffer and flip at vblank.
+	vic_sfc.src_buf = (u32)(uptr)fb_front;
+	vic_sfc.dst_buf = fb_back;
+	vic_set_surface(&vic_sfc);
+	vic_compose();
+	vic_wait_idle();
+	display_flip_framebuffer(WINDOW_A, (void *)(uptr)fb_back);
+
+	fb_back = fb_back == NYX_FB3_ADDRESS ? NYX_FB_ADDRESS : NYX_FB3_ADDRESS;
+
+	dp_set_framebuffer(fb_front);
+
+out:
+	lv_display_flush_ready(disp);
 }
 
 static void _save_log_to_bmp(char *fname)
@@ -215,29 +842,22 @@ static void _save_fb_to_bmp()
 	if (do_auto_reload)
 		goto exit;
 
-	// Invalidate data.
-	bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
-
 	const u32 file_size = NYX_FB_SZ + 0x36;
 	u8 *bitmap = malloc(file_size);
 	u32 *fb = malloc(NYX_FB_SZ);
-	u32 *fb_ptr = (u32 *)NYX_FB2_ADDRESS;
+	u32 *fb_ptr = (u32 *)fb_front;
 	u32 line_bytes = 1280 * sizeof(u32);
 
 	// Reconstruct FB for bottom-top, landscape bmp. No rotation.
 	for (int y = 719; y > -1; y--)
 	{
-		memcpy(&fb[y * 1280], fb_ptr, line_bytes);
+		for (u32 x = 0; x < 1280; x++)
+			fb[y * 1280 + x] = fb_ptr[x] | 0xFF000000;
 		fb_ptr += line_bytes / sizeof(u32);
 	}
 
 	// Create notification box.
-	lv_obj_t * mbox = lv_mbox_create(lv_layer_top(), NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_mbox_set_text(mbox, SYMBOL_CAMERA"  #FFDD00 Saving screenshot...#");
-	lv_obj_set_width(mbox, LV_DPI * 4);
-	lv_obj_set_top(mbox, true);
-	lv_obj_align(mbox, NULL, LV_ALIGN_IN_TOP_LEFT, 0, 0);
+	lv_obj_t *mbox = _nyx_notify_create(SYMBOL_CAMERA"  #FFDD00 Saving screenshot...#");
 
 	// Capture effect.
 	display_backlight_brightness(255, 100);
@@ -310,55 +930,35 @@ static void _save_fb_to_bmp()
 	free(fb);
 
 	if (!res)
-		lv_mbox_set_text(mbox, SYMBOL_CAMERA"  #96FF00 Screenshot saved!#");
+		nyx_mbox_set_text(mbox, SYMBOL_CAMERA"  #96FF00 Screenshot saved!#");
 	else
-		lv_mbox_set_text(mbox, SYMBOL_WARNING"  #FFDD00 Screenshot failed!#");
+		nyx_mbox_set_text(mbox, SYMBOL_WARNING"  #FFDD00 Screenshot failed!#");
 	manual_system_maintenance(true);
-	lv_mbox_start_auto_close(mbox, 4000);
+	nyx_mbox_auto_close(mbox, 4000);
 
 exit:
 	// Set timer to 2s.
 	timer = get_tmr_ms() + 2000;
 }
 
-
-static void _disp_frame_done(uint32_t time, uint32_t px)
-{
-	static u32 fb_back = NYX_FB3_ADDRESS;
-
-	if (!disp_init_done)
-		return;
-
-	// Rotate to the back framebuffer and flip at vblank.
-	vic_sfc.dst_buf = fb_back;
-	vic_set_surface(&vic_sfc);
-	vic_compose();
-	vic_wait_idle();
-	display_flip_framebuffer(WINDOW_A, (void *)fb_back);
-
-	fb_back = fb_back == NYX_FB3_ADDRESS ? NYX_FB_ADDRESS : NYX_FB3_ADDRESS;
-}
-static void _disp_fb_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const lv_color_t *color_p)
-{
-	gfx_set_rect_pitch((u32 *)NYX_FB2_ADDRESS, (u32 *)color_p, 1280, x1, y1, x2, y2);
-	// Check if display init was done. If it's the first big draw, init.
-	if (!disp_init_done && ((x2 - x1 + 1) > 600))
-	{
-		disp_init_done = true;
-		_nyx_disp_init();
-	}
-
-	lv_flush_ready();
-}
-
 static touch_event_t touchpad;
 static bool touch_enabled;
 static bool console_enabled = false;
 
-static bool _fts_touch_read(lv_indev_data_t *data)
+static void _fts_touch_read(lv_indev_t *indev, lv_indev_data_t *data)
 {
+	u32 usb_x, usb_y;
+	int usb_touch = usb_hekate_get_touch(&usb_x, &usb_y);
+	if (usb_touch >= 0)
+	{
+		data->point.x = usb_x;
+		data->point.y = usb_y;
+		data->state = usb_touch ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+		return;
+	}
+
 	if (!touch_enabled)
-		return false;
+		return;
 
 	int res = touch_poll(&touchpad);
 
@@ -367,15 +967,15 @@ static bool _fts_touch_read(lv_indev_data_t *data)
 	{
 		_save_fb_to_bmp();
 
-		data->state = LV_INDEV_STATE_REL;
-		return false;
+		data->state = LV_INDEV_STATE_RELEASED;
+		return;
 	}
 
 	if (console_enabled)
 	{
 		// If no event, keep last debug message.
 		if (res)
-			return false;
+			return;
 
 		// Print input debugging in console.
 		gfx_con_getpos(&gfx_con.savedx, &gfx_con.savedy, &gfx_con.savedcol);
@@ -388,7 +988,7 @@ static bool _fts_touch_read(lv_indev_data_t *data)
 		gfx_con_setpos(gfx_con.savedx, gfx_con.savedy, gfx_con.savedcol);
 		gfx_con.fntsz = 16;
 
-		return false;
+		return;
 	}
 
 	// Always set touch points.
@@ -397,40 +997,16 @@ static bool _fts_touch_read(lv_indev_data_t *data)
 
 	// Decide touch enable.
 	if (touchpad.touch)
-		data->state = LV_INDEV_STATE_PR;
+	{
+		_nav_stop();
+		data->state = LV_INDEV_STATE_PRESSED;
+	}
 	else
-		data->state = LV_INDEV_STATE_REL;
-
-	return false; // No buffering so no more data read.
+		data->state = LV_INDEV_STATE_RELEASED;
 }
 
 static lv_obj_t *main_tv;
 static u32 scr_base_children;
-
-static bool _obj_is(lv_obj_t *obj, const char *type_name)
-{
-	lv_obj_type_t type;
-	lv_obj_get_type(obj, &type);
-	for (u32 i = 0; i < LV_MAX_ANCESTOR_NUM && type.type[i]; i++)
-		if (!strcmp(type.type[i], type_name))
-			return true;
-
-	return false;
-}
-
-// The Close button is the first one added to a window header, so the last in its child list.
-static lv_obj_t *_win_close_btn(lv_obj_t *obj)
-{
-	if (!_obj_is(obj, "lv_win"))
-		return NULL;
-
-	lv_win_ext_t *ext = lv_obj_get_ext_attr(obj);
-	for (lv_obj_t *child = lv_obj_get_child_back(ext->header, NULL); child; child = lv_obj_get_child_back(ext->header, child))
-		if (_obj_is(child, "lv_btn"))
-			return child;
-
-	return NULL;
-}
 
 // L and R step through the tabs while nothing covers them, Home closes the open windows and shows Home.
 static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
@@ -446,15 +1022,16 @@ static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
 	if (!main_tv)
 		return;
 
-	lv_obj_t *scr = lv_scr_act();
+	lv_obj_t *scr = lv_screen_active();
 
 	if (home_edge)
 	{
 		// Close from the top through each window's own action, so its cleanup runs. Message boxes stay.
-		for (u32 i = 0; i < 8 && lv_obj_count_children(scr) > scr_base_children; i++)
+		for (u32 i = 0; i < 8 && lv_obj_get_child_count(scr) > scr_base_children; i++)
 		{
-			lv_obj_t *btn = _win_close_btn(lv_obj_get_child(scr, NULL));
-			lv_action_t action = btn ? lv_btn_get_action(btn, LV_BTN_ACTION_CLICK) : NULL;
+			lv_obj_t *win = lv_obj_get_child(scr, -1);
+			lv_obj_t *btn = _obj_is_win(win) ? lv_obj_get_user_data(win) : NULL;
+			nyx_action_t action = btn ? nyx_obj_get_action(btn) : NULL;
 			if (!action)
 				break;
 
@@ -462,42 +1039,229 @@ static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
 		}
 		close_btn = NULL;
 
-		if (lv_obj_count_children(scr) <= scr_base_children)
-			lv_tabview_set_tab_act(main_tv, 1, false);
+		if (lv_obj_get_child_count(scr) <= scr_base_children)
+			lv_tabview_set_active(main_tv, 1, LV_ANIM_OFF);
 
 		return;
 	}
 
-	if ((!l_edge && !r_edge) || lv_obj_count_children(scr) > scr_base_children)
+	if ((!l_edge && !r_edge) || lv_obj_get_child_count(scr) > scr_base_children)
 		return;
 
-	u16 cur = lv_tabview_get_tab_act(main_tv);
+	u32 cur = lv_tabview_get_tab_active(main_tv);
 	if (l_edge && cur > 0)
-		lv_tabview_set_tab_act(main_tv, cur - 1, false);
+		lv_tabview_set_active(main_tv, cur - 1, LV_ANIM_OFF);
 	else if (r_edge && cur + 1 < lv_tabview_get_tab_count(main_tv))
-		lv_tabview_set_tab_act(main_tv, cur + 1, false);
+		lv_tabview_set_active(main_tv, cur + 1, LV_ANIM_OFF);
 }
 
-static bool _jc_virt_mouse_read(lv_indev_data_t *data)
+//! Close button of the topmost window, none while a message box is up or the button is disabled.
+static lv_obj_t *_win_top_close_btn()
+{
+	lv_obj_t *top = lv_layer_top();
+	for (u32 i = 0; i < lv_obj_get_child_count(top); i++)
+		if (lv_obj_check_type(lv_obj_get_child(top, i), &lv_msgbox_backdrop_class))
+			return NULL;
+
+	lv_obj_t *scr = lv_screen_active();
+	for (s32 i = (s32)lv_obj_get_child_count(scr) - 1; i >= 0; i--)
+	{
+		lv_obj_t *win = lv_obj_get_child(scr, i);
+		if (!_obj_is_win(win))
+			continue;
+
+		lv_obj_t *btn = lv_obj_get_user_data(win);
+		return btn && !lv_obj_has_state(btn, LV_STATE_DISABLED) ? btn : NULL;
+	}
+
+	return NULL;
+}
+
+static lv_group_t *nav_group;
+static u32 nav_buttons;
+static bool nav_active;
+
+static bool _nav_focusable(lv_obj_t *obj)
+{
+	if (!lv_obj_is_clickable(obj) || lv_obj_has_state(obj, LV_STATE_DISABLED))
+		return false;
+
+	static const lv_obj_class_t *classes[] = {
+		&lv_button_class, &lv_slider_class, &lv_dropdown_class, &lv_roller_class,
+		&lv_checkbox_class, &lv_switch_class, &lv_textarea_class
+	};
+
+	for (u32 i = 0; i < ARRAY_SIZE(classes); i++)
+		if (lv_obj_check_type(obj, classes[i]))
+			return true;
+
+	return false;
+}
+
+static void _nav_collect(lv_obj_t *obj)
+{
+	if (lv_obj_is_hidden(obj))
+		return;
+
+	if (_nav_focusable(obj))
+	{
+		lv_group_add_obj(nav_group, obj);
+		return;
+	}
+
+	for (u32 i = 0; i < lv_obj_get_child_count(obj); i++)
+		_nav_collect(lv_obj_get_child(obj, i));
+}
+
+static lv_obj_t *_nav_context()
+{
+	lv_obj_t *top = lv_layer_top();
+	for (s32 i = (s32)lv_obj_get_child_count(top) - 1; i >= 0; i--)
+		if (lv_obj_check_type(lv_obj_get_child(top, i), &lv_msgbox_backdrop_class))
+			return lv_obj_get_child(top, i);
+
+	lv_obj_t *scr = lv_screen_active();
+	for (s32 i = (s32)lv_obj_get_child_count(scr) - 1; i >= 0; i--)
+		if (_obj_is_win(lv_obj_get_child(scr, i)))
+			return lv_obj_get_child(scr, i);
+
+	return main_tv;
+}
+
+//! Fills the focus group with what is on top: a message box, the top window or the active tab.
+static void _nav_rebuild()
+{
+	lv_obj_t *focused = lv_group_get_focused(nav_group);
+	lv_obj_t *ctx = _nav_context();
+
+	lv_group_remove_all_objs(nav_group);
+
+	if (ctx != main_tv)
+		_nav_collect(ctx);
+	else if (main_tv)
+	{
+		_nav_collect(lv_obj_get_child(lv_tabview_get_content(main_tv), lv_tabview_get_tab_active(main_tv)));
+		if (status_bar.mid)
+			_nav_collect(status_bar.mid);
+	}
+
+	if (focused && lv_obj_get_group(focused) == nav_group)
+		lv_group_focus_obj(focused);
+	else if (ctx && lv_obj_check_type(ctx, &lv_msgbox_backdrop_class))
+		lv_group_focus_prev(nav_group);
+}
+
+static void _nav_focus_cb(lv_group_t *group)
+{
+	lv_obj_t *obj = lv_group_get_focused(group);
+	if (obj)
+		lv_obj_scroll_to_view_recursive(obj, LV_ANIM_ON);
+}
+
+static void _nav_stop()
+{
+	if (!nav_active)
+		return;
+
+	nav_active = false;
+	lv_obj_t *obj = lv_group_get_focused(nav_group);
+	if (obj)
+		lv_obj_remove_state(obj, LV_STATE_FOCUS_KEY);
+}
+
+static void _jc_nav_read(lv_indev_t *indev, lv_indev_data_t *data)
+{
+	static u32 last_buttons;
+	static u32 last_key;
+
+	jc_gamepad_rpt_t pad = { .buttons = nav_buttons };
+	u32 pressed = nav_buttons & ~last_buttons;
+	last_buttons = nav_buttons;
+
+	data->state = LV_INDEV_STATE_RELEASED;
+	data->key = last_key;
+
+	static lv_obj_t *last_ctx;
+	static u32 last_tab;
+	lv_obj_t *ctx = _nav_context();
+	u32 tab = main_tv ? lv_tabview_get_tab_active(main_tv) : 0;
+	if (nav_active && (ctx != last_ctx || tab != last_tab))
+	{
+		_nav_rebuild();
+		lv_obj_t *obj = lv_group_get_focused(nav_group);
+		if (obj)
+			lv_obj_add_state(obj, LV_STATE_FOCUS_KEY);
+	}
+	last_ctx = ctx;
+	last_tab = tab;
+
+	if (n_cfg.jc_force_right || !(pad.up || pad.down || pad.left || pad.right || (nav_active && pad.a)))
+		return;
+
+	if (pressed)
+	{
+		_nav_rebuild();
+
+		if (!nav_active)
+		{
+			nav_active = true;
+			jc_drv_ctx.cursor_hidden = true;
+			lv_obj_set_hidden(jc_drv_ctx.cursor, true);
+
+			lv_obj_t *obj = lv_group_get_focused(nav_group);
+			if (obj)
+			{
+				lv_obj_add_state(obj, LV_STATE_FOCUS_KEY);
+				lv_obj_scroll_to_view_recursive(obj, LV_ANIM_ON);
+			}
+
+			last_buttons = ~0u;
+			return;
+		}
+	}
+
+	lv_obj_t *obj = lv_group_get_focused(nav_group);
+	bool vertical_keys = obj && (lv_obj_check_type(obj, &lv_roller_class) ||
+		(lv_obj_check_type(obj, &lv_dropdown_class) && lv_dropdown_is_open(obj)));
+	bool horizontal_keys = obj && lv_obj_check_type(obj, &lv_slider_class);
+
+	if (pad.a)
+		last_key = LV_KEY_ENTER;
+	else if (pad.up)
+		last_key = vertical_keys ? LV_KEY_UP : LV_KEY_PREV;
+	else if (pad.down)
+		last_key = vertical_keys ? LV_KEY_DOWN : LV_KEY_NEXT;
+	else if (pad.left)
+		last_key = horizontal_keys ? LV_KEY_LEFT : LV_KEY_PREV;
+	else
+		last_key = horizontal_keys ? LV_KEY_RIGHT : LV_KEY_NEXT;
+
+	data->key = last_key;
+	data->state = LV_INDEV_STATE_PRESSED;
+}
+
+static void _jc_virt_mouse_read(lv_indev_t *indev, lv_indev_data_t *data)
 {
 	// Poll Joy-Con.
 	jc_gamepad_rpt_t *jc_pad = joycon_poll();
 
 	if (!jc_pad)
 	{
-		data->state = LV_INDEV_STATE_REL;
-		return false;
+		nav_buttons = usb_hekate_get_pad();
+		data->state = LV_INDEV_STATE_RELEASED;
+		return;
 	}
 
 	_jc_shortcuts(jc_pad);
+	nav_buttons = jc_pad->buttons | usb_hekate_get_pad();
 
 	// Take a screenshot if Capture button is pressed.
 	if (jc_pad->cap)
 	{
 		_save_fb_to_bmp();
 
-		data->state = LV_INDEV_STATE_REL;
-		return false;
+		data->state = LV_INDEV_STATE_RELEASED;
+		return;
 	}
 
 	// Calibrate left stick.
@@ -537,9 +1301,9 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 			if (console_enabled)
 				goto console;
 
-			data->state = LV_INDEV_STATE_REL;
+			data->state = LV_INDEV_STATE_RELEASED;
 
-			return false;
+			return;
 		}
 	}
 
@@ -551,9 +1315,9 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 
 	// Set button presses.
 	if (jc_pad->a || jc_pad->zl || jc_pad->zr)
-		data->state = LV_INDEV_STATE_PR;
+		data->state = LV_INDEV_STATE_PRESSED;
 	else
-		data->state = LV_INDEV_STATE_REL;
+		data->state = LV_INDEV_STATE_RELEASED;
 
 	// Enable console.
 	if (jc_pad->plus || jc_pad->minus)
@@ -579,9 +1343,9 @@ handle_console:
 			jc_drv_ctx.console_timeout = get_tmr_ms();
 		}
 
-		data->state = LV_INDEV_STATE_REL;
+		data->state = LV_INDEV_STATE_RELEASED;
 
-		return false;
+		return;
 	}
 
 	if (console_enabled)
@@ -598,9 +1362,9 @@ console:
 		gfx_con_setpos(gfx_con.savedx, gfx_con.savedy, gfx_con.savedcol);
 		gfx_con.fntsz = 16;
 
-		data->state = LV_INDEV_STATE_REL;
+		data->state = LV_INDEV_STATE_RELEASED;
 
-		return false;
+		return;
 	}
 
 	// Calculate new cursor position.
@@ -686,12 +1450,15 @@ console:
 		jc_drv_ctx.pos_last_x = jc_drv_ctx.pos_x;
 		jc_drv_ctx.pos_last_y = jc_drv_ctx.pos_y;
 
-		jc_drv_ctx.cursor_hidden = false;
 		jc_drv_ctx.cursor_timeout = get_tmr_ms();
-		lv_indev_set_cursor(jc_drv_ctx.indev_jc, jc_drv_ctx.cursor);
 
 		// Un hide cursor.
-		lv_obj_set_opa_scale_enable(jc_drv_ctx.cursor, false);
+		if (jc_drv_ctx.cursor_hidden)
+		{
+			jc_drv_ctx.cursor_hidden = false;
+			_nav_stop();
+			lv_obj_set_hidden(jc_drv_ctx.cursor, false);
+		}
 	}
 	else
 	{
@@ -699,37 +1466,35 @@ console:
 		{
 			if ((get_tmr_ms() - jc_drv_ctx.cursor_timeout) > 3000)
 			{
-				// Remove cursor and hide it.
-				lv_indev_set_cursor(jc_drv_ctx.indev_jc, NULL);
-				lv_obj_set_opa_scale_enable(jc_drv_ctx.cursor, true);
-				lv_obj_set_opa_scale(jc_drv_ctx.cursor, LV_OPA_TRANSP);
-
+				lv_obj_set_hidden(jc_drv_ctx.cursor, true);
 				jc_drv_ctx.cursor_hidden = true;
 			}
 		}
 		else
-			data->state = LV_INDEV_STATE_REL; // Ensure that no clicks are allowed.
+			data->state = LV_INDEV_STATE_RELEASED; // Ensure that no clicks are allowed.
 	}
 
-	if (jc_pad->b && close_btn)
+	static bool b_held;
+	bool b = jc_pad->b || (usb_hekate_get_pad() & BIT(2));
+	if (b && !b_held)
 	{
-		lv_action_t close_btn_action = lv_btn_get_action(close_btn, LV_BTN_ACTION_CLICK);
-		close_btn_action(close_btn);
-		close_btn = NULL;
+		lv_obj_t *btn = _win_top_close_btn();
+		nyx_action_t close_btn_action = btn ? nyx_obj_get_action(btn) : NULL;
+		if (close_btn_action)
+			close_btn_action(btn);
 	}
-
-	return false; // No buffering so no more data read.
+	b_held = b;
 }
 
 typedef struct _system_maintenance_tasks_t
 {
 	union
 	{
-		lv_task_t *tasks[2];
+		lv_timer_t *tasks[2];
 		struct
 		{
-			lv_task_t *status_bar;
-			lv_task_t *dram_periodic_comp;
+			lv_timer_t *status_bar;
+			lv_timer_t *dram_periodic_comp;
 		} task;
 	};
 } system_maintenance_tasks_t;
@@ -738,24 +1503,29 @@ static system_maintenance_tasks_t system_tasks;
 
 void manual_system_maintenance(bool refresh)
 {
-	for (u32 task_idx = 0; task_idx < (sizeof(system_maintenance_tasks_t) / sizeof(lv_task_t *)); task_idx++)
+	for (u32 task_idx = 0; task_idx < ARRAY_SIZE(system_tasks.tasks); task_idx++)
 	{
-		lv_task_t *task = system_tasks.tasks[task_idx];
-		if (task && (lv_tick_elaps(task->last_run) >= task->period))
+		lv_timer_t *timer = system_tasks.tasks[task_idx];
+		if (!timer)
+			continue;
+
+		nyx_task_t *task = lv_timer_get_user_data(timer);
+		if (lv_tick_elaps(task->last_run) >= task->period)
 		{
 			task->last_run = lv_tick_get();
-			task->task(task->param);
+			task->cb(task->param);
+			lv_timer_reset(timer);
 		}
 	}
+
 	if (refresh)
 	{
-		// Show the final state of anything still fading in, the caller is about to block.
-		lv_obj_fade_finish();
-		lv_refr_now();
+		_fade_finish();
+		lv_refr_now(nyx_disp);
 	}
 }
 
-lv_img_dsc_t *bmp_to_lvimg_obj(const char *path)
+lv_image_dsc_t *bmp_to_lvimg_obj(const char *path)
 {
 	u32 fsize;
 	u8 *bitmap = sd_file_read(path, &fsize);
@@ -785,7 +1555,8 @@ lv_img_dsc_t *bmp_to_lvimg_obj(const char *path)
 	if (bitmap[0] == 'B' &&
 		bitmap[1] == 'M' &&
 		bitmap[28] == 32 && // Only 32 bit BMPs allowed.
-		bmpData.size <= fsize)
+		bmpData.size <= fsize &&
+		bmpData.offset >= ALIGN(sizeof(lv_image_dsc_t), 0x10))
 	{
 		// Check if non-default Bottom-Top.
 		bool flipped = false;
@@ -795,21 +1566,25 @@ lv_img_dsc_t *bmp_to_lvimg_obj(const char *path)
 			flipped = true;
 		}
 
-		lv_img_dsc_t *img_desc = (lv_img_dsc_t *)bitmap;
-		uptr offset_copy = ALIGN((uptr)bitmap + sizeof(lv_img_dsc_t), 0x10);
-
-		img_desc->header.always_zero = 0;
-		img_desc->header.w = bmpData.size_x;
-		img_desc->header.h = bmpData.size_y;
-		img_desc->header.cf = (bitmap[28] == 32) ? LV_IMG_CF_TRUE_COLOR_ALPHA : LV_IMG_CF_TRUE_COLOR; // Only LV_IMG_CF_TRUE_COLOR_ALPHA is actually allowed.
-		img_desc->data_size = bmpData.size - bmpData.offset;
-		img_desc->data = (u8 *)offset_copy;
+		lv_image_dsc_t *img_desc = (lv_image_dsc_t *)bitmap;
+		uptr offset_copy = ALIGN((uptr)bitmap + sizeof(lv_image_dsc_t), 0x10);
+		u32 data_size = bmpData.size - bmpData.offset;
 
 		u32 *tmp = malloc(bmpData.size);
 		u32 *tmp2 = (u32 *)offset_copy;
 
 		// Copy the unaligned data to an aligned buffer.
-		memcpy((u8 *)tmp, bitmap + bmpData.offset, img_desc->data_size);
+		memcpy((u8 *)tmp, bitmap + bmpData.offset, data_size);
+
+		memset(img_desc, 0, sizeof(lv_image_dsc_t));
+		img_desc->header.magic = LV_IMAGE_HEADER_MAGIC;
+		img_desc->header.cf = LV_COLOR_FORMAT_ARGB8888;
+		img_desc->header.w = bmpData.size_x;
+		img_desc->header.h = bmpData.size_y;
+		img_desc->header.stride = bmpData.size_x * 4;
+		img_desc->data_size = data_size;
+		img_desc->data = (u8 *)offset_copy;
+
 		u32 j = 0;
 
 		if (!flipped)
@@ -837,53 +1612,19 @@ lv_img_dsc_t *bmp_to_lvimg_obj(const char *path)
 		return NULL;
 	}
 
-	return (lv_img_dsc_t *)bitmap;
+	return (lv_image_dsc_t *)bitmap;
 }
 
-lv_res_t nyx_generic_onoff_toggle(lv_obj_t *btn)
+lv_result_t nyx_generic_onoff_toggle(lv_obj_t *btn)
 {
-	lv_obj_t *label_btn = lv_obj_get_child(btn, NULL);
-	lv_obj_t *label_btn2 = lv_obj_get_child(btn, label_btn);
-
-	char label_text[64];
-	if (!label_btn2)
+	for (u32 i = 0; i < lv_obj_get_child_count(btn); i++)
 	{
-		strcpy(label_text, lv_label_get_text(label_btn));
-		label_text[strlen(label_text) - 15] = 0;
-
-		if (!(lv_btn_get_state(btn) & LV_BTN_STATE_TGL_REL))
-		{
-			strcat(label_text, "#D0D0D0    OFF#");
-			lv_label_set_text(label_btn, label_text);
-		}
-		else
-		{
-			s_printf(label_text, "%s%s%s", label_text, text_color, "    ON #");
-			lv_label_set_text(label_btn, label_text);
-		}
-	}
-	else
-	{
-		if (!(lv_btn_get_state(btn) & LV_BTN_STATE_TGL_REL))
-			lv_label_set_text(label_btn, "#D0D0D0 OFF#");
-		else
-		{
-			s_printf(label_text, "%s%s", text_color, " ON #");
-			lv_label_set_text(label_btn, label_text);
-		}
+		lv_obj_t *child = lv_obj_get_child(btn, i);
+		if (lv_obj_check_type(child, &lv_switch_class))
+			lv_obj_set_checked(child, lv_obj_is_checked(btn));
 	}
 
-	return LV_RES_OK;
-}
-
-lv_res_t nyx_mbox_action(lv_obj_t *btns, const char *txt)
-{
-	lv_obj_t *mbox = lv_mbox_get_from_btn(btns);
-	lv_obj_t *dark_bg = lv_obj_get_parent(mbox);
-
-	lv_obj_del(dark_bg); // Deletes children also (mbox).
-
-	return LV_RES_INV;
+	return LV_RESULT_OK;
 }
 
 bool nyx_emmc_check_battery_enough()
@@ -897,24 +1638,13 @@ bool nyx_emmc_check_battery_enough()
 
 	if (batt_volt && batt_volt < 3650)
 	{
-		lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-		lv_obj_set_style(dark_bg, &mbox_darken);
-		lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 		static const char * mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-		lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-		lv_mbox_set_recolor_text(mbox, true);
-
-		lv_mbox_set_text(mbox,
+		nyx_mbox_create(
 			"#FF8000 Battery Check#\n\n"
 			"#FFDD00 Battery is not enough to carry on#\n"
 			"#FFDD00 with selected operation!#\n\n"
-			"Charge to at least #C7EA46 3650 mV#, and try again!");
-
-		lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
-		lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_set_top(mbox, true);
+			"Charge to at least #C7EA46 3650 mV#, and try again!",
+			mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
 
 		return false;
 	}
@@ -924,85 +1654,200 @@ bool nyx_emmc_check_battery_enough()
 
 static void _nyx_sd_card_issues_warning(void *param)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-
-	lv_mbox_set_text(mbox,
+	nyx_mbox_create(
 		"#FF8000 SD Card Issues Warning#\n\n"
 		"#FFDD00 The SD Card is initialized in 1-bit mode!#\n"
 		"#FFDD00 This might mean detached or broken connector!#\n\n"
-		"You might want to check\n#C7EA46 Console Info# -> #C7EA46 microSD#");
+		"You might want to check\n#C7EA46 Console Info# -> #C7EA46 microSD#",
+		mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
+}
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
+static bool _obj_is_win(lv_obj_t *obj)
+{
+	return lv_obj_check_type(obj, &lv_obj_class) && lv_obj_get_user_flag(obj, NYX_UFLAG_WIN);
+}
+
+lv_obj_t *nyx_win_from_obj(lv_obj_t *obj)
+{
+	while (obj && !_obj_is_win(obj))
+		obj = lv_obj_get_parent(obj);
+
+	return obj;
+}
+
+static void _win_delete_cb(lv_event_t *e)
+{
+	lv_obj_t *win = lv_event_get_target_obj(e);
+	lv_obj_t *scr = lv_obj_get_parent(win);
+
+	for (u32 i = 0; i < lv_obj_get_child_count(scr); i++)
+	{
+		lv_obj_t *child = lv_obj_get_child(scr, i);
+		if (child != win && _obj_is_win(child))
+			return;
+	}
+
+	if (main_tv && lv_tabview_get_tab_active(main_tv) == 4)
+		lv_obj_set_hidden(status_bar.mid, false);
+}
+
+lv_obj_t *nyx_win_get_header(lv_obj_t *win)
+{
+	return lv_obj_get_child(nyx_win_from_obj(win), 0);
+}
+
+lv_obj_t *nyx_win_get_content(lv_obj_t *win)
+{
+	return lv_obj_get_child(nyx_win_from_obj(win), 1);
+}
+
+void nyx_win_close(lv_obj_t *obj)
+{
+	lv_obj_t *win = nyx_win_from_obj(obj);
+	if (win)
+		lv_obj_delete(win);
+}
+
+lv_result_t nyx_win_close_action(lv_obj_t *btn)
+{
+	close_btn = NULL;
+
+	nyx_win_close(btn);
+
+	return LV_RESULT_INVALID;
+}
+
+lv_obj_t *nyx_win_get_footer(lv_obj_t *win)
+{
+	return lv_obj_get_child(nyx_win_from_obj(win), 2);
+}
+
+static lv_obj_t *_win_footer_btn(lv_obj_t *win, const char *text, nyx_action_t action, s32 index)
+{
+	lv_obj_t *btn = lv_button_create(nyx_win_get_footer(win));
+	lv_obj_set_height(btn, NYX_FOOTER_HEIGHT - LV_DPI / 6);
+	lv_obj_set_style_min_width(btn, LV_DPI * 3 / 2, 0);
+
+	lv_obj_t *label = nyx_label_create(btn, text);
+	lv_obj_center(label);
+
+	lv_obj_move_to_index(btn, index);
+
+	nyx_obj_set_action(btn, action);
+
+	return btn;
+}
+
+lv_obj_t *nyx_win_add_btn(lv_obj_t *win, const char *text, nyx_action_t action)
+{
+	lv_obj_t *footer = nyx_win_get_footer(win);
+	lv_obj_t *close = lv_obj_get_user_data(nyx_win_from_obj(win));
+
+	return _win_footer_btn(win, text, action, close ? (s32)lv_obj_get_child_count(footer) - 1 : -1);
+}
+
+lv_obj_t *nyx_win_add_btn_left(lv_obj_t *win, const char *text, nyx_action_t action)
+{
+	lv_obj_t *footer = nyx_win_get_footer(win);
+	lv_obj_t *spacer = NULL;
+
+	for (u32 i = 0; !spacer && i < lv_obj_get_child_count(footer); i++)
+		if (!lv_obj_check_type(lv_obj_get_child(footer, i), &lv_button_class))
+			spacer = lv_obj_get_child(footer, i);
+
+	return _win_footer_btn(win, text, action, lv_obj_get_index(spacer));
+}
+
+static lv_obj_t *_win_add_toggle_left(lv_obj_t *win, const char *text, nyx_action_t action)
+{
+	lv_obj_t *btn = nyx_win_add_btn_left(win, text, action);
+	lv_obj_set_checkable(btn, true);
+	lv_obj_set_style_bg_color(btn, nyx_pal.bg_light, LV_STATE_CHECKED);
+	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(btn, LV_DPI / 6, 0);
+
+	lv_obj_t *sw = lv_switch_create(btn);
+	lv_obj_set_clickable(sw, false);
+	lv_obj_set_size(sw, 56, 30);
+
+	return btn;
+}
+
+static lv_obj_t *_win_add_close(lv_obj_t *win, nyx_action_t action)
+{
+	lv_obj_t *btn = _win_footer_btn(win, SYMBOL_CLOSE" Close", action, -1);
+	lv_obj_set_user_data(win, btn);
+
+	return btn;
 }
 
 void nyx_window_toggle_buttons(lv_obj_t *win, bool disable)
 {
-	lv_win_ext_t * ext = lv_obj_get_ext_attr(win);
-	lv_obj_t * hbtn;
+	lv_obj_t *footer = nyx_win_get_footer(win);
 
-	hbtn = lv_obj_get_child_back(ext->header, NULL);
-	hbtn = lv_obj_get_child_back(ext->header, hbtn); // Skip the title.
-
-	if (disable)
+	for (u32 i = 0; i < lv_obj_get_child_count(footer); i++)
 	{
-		while (hbtn != NULL)
-		{
-			lv_obj_set_opa_scale(hbtn, LV_OPA_40);
-			lv_obj_set_opa_scale_enable(hbtn, true);
-			lv_obj_set_click(hbtn, false);
-			hbtn = lv_obj_get_child_back(ext->header, hbtn);
-		}
-	}
-	else
-	{
-		while (hbtn != NULL)
-		{
-			lv_obj_set_opa_scale(hbtn, LV_OPA_COVER);
-			lv_obj_set_click(hbtn, true);
-			hbtn = lv_obj_get_child_back(ext->header, hbtn);
-		}
+		lv_obj_t *btn = lv_obj_get_child(footer, i);
+		if (lv_obj_check_type(btn, &lv_button_class))
+			lv_obj_set_disabled(btn, disable);
 	}
 }
 
-lv_res_t nyx_win_close_action(lv_obj_t * btn)
+static lv_obj_t *_create_window(const char *win_title, int32_t height)
 {
-	close_btn = NULL;
+	lv_obj_t *win = lv_obj_create(lv_screen_active());
+	lv_obj_add_style(win, &nyx_st.win, 0);
+	lv_obj_set_user_flag(win, NYX_UFLAG_WIN, true);
+	lv_obj_add_event_cb(win, _win_delete_cb, LV_EVENT_DELETE, NULL);
+	if (lv_indev_active())
+		lv_indev_wait_release(lv_indev_active());
+	if (status_bar.mid)
+		lv_obj_set_hidden(status_bar.mid, true);
+	lv_obj_set_scrollable(win, false);
+	lv_obj_set_size(win, LV_HOR_RES, height);
+	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_COLUMN);
 
-	return lv_win_close_action(btn);
-}
+	lv_obj_t *header = lv_obj_create(win);
+	lv_obj_add_style(header, &nyx_st.win_header, 0);
+	lv_obj_set_scrollable(header, false);
+	lv_obj_set_size(header, LV_PCT(100), NYX_HEADER_HEIGHT);
+	lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-lv_obj_t *nyx_create_standard_window(const char *win_title, lv_action_t close_action)
-{
-	static lv_style_t win_bg_style;
+	lv_obj_t *title = nyx_label_create(header, win_title);
+	lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_flex_grow(title, 1);
 
-	lv_style_copy(&win_bg_style, &lv_style_plain);
-	win_bg_style.body.main_color = lv_theme_get_current()->bg->body.main_color;
-	win_bg_style.body.grad_color = win_bg_style.body.main_color;
+	lv_obj_t *content = lv_obj_create(win);
+	lv_obj_add_style(content, &nyx_st.win_content, 0);
+	lv_obj_set_width(content, LV_PCT(100));
+	lv_obj_set_flex_grow(content, 1);
 
-	lv_obj_t *win = lv_win_create(lv_scr_act(), NULL);
-	lv_win_set_title(win, win_title);
-	lv_win_set_style(win, LV_WIN_STYLE_BG, &win_bg_style);
-	lv_obj_set_size(win, LV_HOR_RES, 656); // End above the status bar.
+	lv_obj_t *footer = lv_obj_create(win);
+	lv_obj_add_style(footer, &nyx_st.win_footer, 0);
+	lv_obj_set_scrollable(footer, false);
+	lv_obj_set_size(footer, LV_PCT(100), NYX_FOOTER_HEIGHT);
+	lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(footer, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	if (!close_action)
-		close_btn = lv_win_add_btn(win, NULL, SYMBOL_CLOSE" Close", nyx_win_close_action);
-	else
-		close_btn = lv_win_add_btn(win, NULL, SYMBOL_CLOSE" Close", close_action);
-
-#ifdef __aarch64__
-	lv_obj_fade_in(win, LV_MBOX_OPEN_ANIM_TIME);
-#endif
+	lv_obj_t *spacer = lv_obj_create(footer);
+	lv_obj_set_size(spacer, 0, 1);
+	lv_obj_set_flex_grow(spacer, 1);
 
 	return win;
+}
+
+lv_obj_t *nyx_create_standard_window(const char *win_title, nyx_action_t close_action)
+{
+	lv_obj_t *win = _create_window(win_title, NYX_WIN_HEIGHT);
+
+	close_btn = _win_add_close(win, close_action ? close_action : nyx_win_close_action);
+
+	_fade_in(win);
+
+	return nyx_win_get_content(win);
 }
 
 static bool launch_logs_enable = false;
@@ -1036,9 +1881,9 @@ void reload_nyx(lv_obj_t *obj, bool force)
 		{
 			sd_unmount();
 
-			// Remove lvgl object in case of being invoked from a window.
+			// Remove lvgl object in case of being invoked from a message box.
 			if (obj)
-				lv_obj_del(obj);
+				nyx_mbox_close(obj);
 
 			do_auto_reload = false;
 
@@ -1059,19 +1904,17 @@ void reload_nyx(lv_obj_t *obj, bool force)
 	nyx_chainload((void *)nyx_str->hekate);
 }
 
-static lv_res_t reload_action(lv_obj_t *btns, const char *txt)
+static lv_result_t reload_action(lv_obj_t *mbox, u32 btn_idx)
 {
-	if (!lv_btnm_get_pressed(btns))
+	if (!btn_idx)
 		reload_nyx(NULL, false);
 
-	return nyx_mbox_action(btns, txt);
+	return nyx_mbox_close_action(mbox, btn_idx);
 }
 
-static lv_res_t _removed_sd_action(lv_obj_t *btns, const char *txt)
+static lv_result_t _removed_sd_action(lv_obj_t *mbox, u32 btn_idx)
 {
-	u32 btnidx = lv_btnm_get_pressed(btns);
-
-	switch (btnidx)
+	switch (btn_idx)
 	{
 	case 0:
 		if (h_cfg.rcm_patched)
@@ -1088,110 +1931,74 @@ static lv_res_t _removed_sd_action(lv_obj_t *btns, const char *txt)
 		break;
 	}
 
-	return nyx_mbox_action(btns, txt);
+	return nyx_mbox_close_action(mbox, btn_idx);
 }
 
 static void _check_sd_card_removed(void *params)
 {
-	static lv_obj_t *dark_bg = NULL;
+	static lv_obj_t *mbox = NULL;
 
 	// The following checks if SDMMC_1 is initialized.
 	// If yes and card was removed, shows a message box,
 	// that will reload Nyx, when the card is inserted again.
 	if (!do_auto_reload && sd_get_card_removed())
 	{
-		dark_bg = lv_obj_create(lv_scr_act(), NULL);
-		lv_obj_set_style(dark_bg, &mbox_darken);
-		lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 		static const char * mbox_btn_map[] = { "\221Reboot (RCM)", "\221Power Off", "\221Do not reload", "" };
 		static const char * mbox_btn_map_rcm_patched[] = { "\221Reboot", "\221Power Off", "\221Do not reload", "" };
-		lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-		lv_mbox_set_recolor_text(mbox, true);
-		lv_obj_set_width(mbox, LV_HOR_RES * 6 / 9);
-
-		lv_mbox_set_text(mbox, "\n#FF8000 SD card was removed!#\n\n#96FF00 Nyx will reload after inserting it.#\n\nReminder that you can use UMS instead of removing it.\n");
-		lv_mbox_add_btns(mbox, h_cfg.rcm_patched ? mbox_btn_map_rcm_patched : mbox_btn_map, _removed_sd_action);
-
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_set_top(mbox, true);
+		mbox = nyx_mbox_create("\n#FF8000 SD card was removed!#\n\n#96FF00 Nyx will reload after inserting it.#\n\n"
+			"Reminder that you can use UMS instead of removing it.\n",
+			h_cfg.rcm_patched ? mbox_btn_map_rcm_patched : mbox_btn_map, _removed_sd_action, LV_HOR_RES * 6 / 9);
 
 		do_auto_reload = true;
 	}
 
 	// If in reload state and card was inserted, reload nyx.
 	if (do_auto_reload && !sd_get_card_removed())
-		reload_nyx(dark_bg, false);
+		reload_nyx(mbox, false);
 }
 
-lv_task_t *task_emmc_errors;
+lv_timer_t *task_emmc_errors;
 static void _nyx_emmc_issues_warning(void *params)
 {
 	if (emmc_get_mode() < EMMC_MMC_HS400)
 	{
 		// Remove task.
-		lv_task_del(task_emmc_errors);
-
-		lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-		lv_obj_set_style(dark_bg, &mbox_darken);
-		lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
+		nyx_task_del(task_emmc_errors);
+		task_emmc_errors = NULL;
 
 		static const char * mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-		lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-		lv_mbox_set_recolor_text(mbox, true);
-
-		lv_mbox_set_text(mbox,
+		nyx_mbox_create(
 			"#FF8000 eMMC Issues Warning#\n\n"
 			"#FFDD00 Your eMMC is initialized in a slower mode!#\n"
 			"#FFDD00 This might mean hardware issues!#\n\n"
-			"You might want to check\n#C7EA46 Console Info# -> #C7EA46 eMMC#");
-
-		lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
-		lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_set_top(mbox, true);
+			"You might want to check\n#C7EA46 Console Info# -> #C7EA46 eMMC#",
+			mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
 	}
 }
 
-static lv_res_t _reboot_ofw_action(lv_obj_t *btns, const char *txt)
+static lv_result_t _reboot_ofw_action(lv_obj_t *mbox, u32 btn_idx)
 {
-	if (!lv_btnm_get_pressed(btns))
+	if (!btn_idx)
 		power_set_state(REBOOT_BYPASS_FUSES);
 
-	return nyx_mbox_action(btns, txt);
+	return nyx_mbox_close_action(mbox, btn_idx);
 }
 
-static lv_res_t _create_mbox_reboot_ofw()
+static void _create_mbox_reboot_ofw()
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\221OK", "\221Cancel", "" };
-	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES * 2 / 3);
-
-	lv_mbox_set_text(mbox,
+	nyx_mbox_create(
 		"#FF8000 Warning#\n\n"
 		"#FFDD00 Your real DRAM ID does not match your RAM!#\n"
 		"#FFDD00 Density and rank differ!#\n\n"
 		"#FFDD00 Choosing to boot that way will cause #\n"
 		"#FFDD00 performance degradation or even crashes.#\n\n"
-		"Do you really want to boot via OFW method?#");
-
-	lv_mbox_add_btns(mbox, mbox_btn_map, _reboot_ofw_action);
-
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	return LV_RES_OK;
+		"Do you really want to boot via OFW method?",
+		mbox_btn_map, _reboot_ofw_action, LV_HOR_RES * 2 / 3);
 }
 
-static lv_res_t _reboot_action(lv_obj_t *btns, const char *txt)
+static lv_result_t _reboot_action(lv_obj_t *mbox, u32 btn_idx)
 {
-	u32 btnidx = lv_btnm_get_pressed(btns);
-
 	u8 dram_id     = fuse_read_dramid(true);
 	u8 dram_id_adj = fuse_read_dramid(false);
 
@@ -1200,7 +2007,9 @@ static lv_res_t _reboot_action(lv_obj_t *btns, const char *txt)
 	// Warn against OFW if T210B01 and dram id has the wrong density and ranks with actual ram.
 	bool unmatched_fuses =  h_cfg.t210b01 && dram_id_adj == LPDDR4X_AULA_8GB_SAMSUNG_K4UBE3D4AA_MGCL && dram_id != dram_id_adj;
 
-	switch (btnidx)
+	nyx_mbox_close(mbox);
+
+	switch (btn_idx)
 	{
 	case 0:
 		if (unmatched_fuses)
@@ -1216,189 +2025,92 @@ static lv_res_t _reboot_action(lv_obj_t *btns, const char *txt)
 		break;
 	}
 
-	return nyx_mbox_action(btns, txt);
+	return LV_RESULT_INVALID;
 }
 
-static lv_res_t _poweroff_action(lv_obj_t *btns, const char *txt)
+static lv_result_t _poweroff_action(lv_obj_t *mbox, u32 btn_idx)
 {
-	if (!lv_btnm_get_pressed(btns))
+	if (!btn_idx)
 		power_set_state(POWER_OFF_RESET);
 
-	return nyx_mbox_action(btns, txt);
+	return nyx_mbox_close_action(mbox, btn_idx);
 }
 
-static lv_res_t _create_mbox_reload(lv_obj_t *btn)
+static lv_result_t _create_mbox_reload(lv_obj_t *btn)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\221Reload", "\221Cancel", "" };
-	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES * 4 / 10);
+	nyx_mbox_create("#FF8000 Do you really want#\n#FF8000 to reload hekate & Nyx?#\n\n"
+		"This also checks\n#96FF00 bootloader/update.bin#\nfor hekate updates",
+		mbox_btn_map, reload_action, LV_HOR_RES * 4 / 10);
 
-	lv_mbox_set_text(mbox, "#FF8000 Do you really want#\n#FF8000 to reload hekate & Nyx?#\n\n"
-		"This also checks\n#96FF00 bootloader/update.bin#\nfor hekate updates");
-
-	lv_mbox_add_btns(mbox, mbox_btn_map, reload_action);
-
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_reboot(lv_obj_t *btn)
+static lv_result_t _create_mbox_reboot(lv_obj_t *btn)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\221OFW", "\221RCM", "\221Cancel", "" };
 	static const char * mbox_btn_map_autorcm[] = { "\261OFW", "\221RCM", "\221Cancel", "" };
 	static const char * mbox_btn_map_patched[] = { "\221OFW", "\221Normal", "\221Cancel", "" };
-	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES / 2);
-
-	lv_mbox_set_text(mbox, "#FF8000 Choose where to reboot:#");
 
 	// No OFW support if fuses burnt to 7. Custom secmon is mandatory.
 	bool t210_8gb_dramid = !h_cfg.t210b01 && fuse_read_dramid(true) == LPDDR4_ICOSA_8GB_SAMSUNG_K4FBE3D4HM_MGXX;
 
+	const char * const *map;
 	if (h_cfg.rcm_patched && !t210_8gb_dramid)
-		lv_mbox_add_btns(mbox, mbox_btn_map_patched, _reboot_action);
+		map = mbox_btn_map_patched;
 	else if (t210_8gb_dramid)
-		lv_mbox_add_btns(mbox, mbox_btn_map_autorcm, _reboot_action);
+		map = mbox_btn_map_autorcm;
 	else
-		lv_mbox_add_btns(mbox, !h_cfg.autorcm_enabled ? mbox_btn_map : mbox_btn_map_autorcm, _reboot_action);
+		map = !h_cfg.autorcm_enabled ? mbox_btn_map : mbox_btn_map_autorcm;
 
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
+	nyx_mbox_create("#FF8000 Choose where to reboot:#", map, _reboot_action, LV_HOR_RES / 2);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_poweroff(lv_obj_t *btn)
+static lv_result_t _create_mbox_poweroff(lv_obj_t *btn)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\221Power Off", "\221Cancel", "" };
-	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES * 4 / 10);
+	nyx_mbox_create("#FF8000 Do you really want#\n#FF8000 to power off?#", mbox_btn_map, _poweroff_action, LV_HOR_RES * 4 / 10);
 
-	lv_mbox_set_text(mbox, "#FF8000 Do you really want#\n#FF8000 to power off?#");
-
-	lv_mbox_add_btns(mbox, mbox_btn_map, _poweroff_action);
-
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-void nyx_create_onoff_button(lv_theme_t *th, lv_obj_t *parent, lv_obj_t *btn, const char *btn_name, lv_action_t action, bool transparent)
+void nyx_create_onoff_button(lv_obj_t *parent, lv_obj_t *btn, const char *btn_name, nyx_action_t action, bool transparent)
 {
 	// Create buttons that are flat and text, plus On/Off switch.
-	static lv_style_t btn_onoff_rel_hos_style, btn_onoff_pr_hos_style;
-	lv_style_copy(&btn_onoff_rel_hos_style, th->btn.rel);
-	btn_onoff_rel_hos_style.body.shadow.width = 0;
-	btn_onoff_rel_hos_style.body.border.width = 0;
-	btn_onoff_rel_hos_style.body.padding.hor = 0;
-	btn_onoff_rel_hos_style.body.radius = 0;
-	btn_onoff_rel_hos_style.body.empty = 1;
-
-	lv_style_copy(&btn_onoff_pr_hos_style, &btn_onoff_rel_hos_style);
+	lv_obj_add_style(btn, &nyx_st.flat_btn, 0);
+	lv_obj_add_style(btn, &nyx_st.flat_btn_pr, LV_STATE_PRESSED);
 	if (transparent)
 	{
-		btn_onoff_pr_hos_style.body.main_color = LV_COLOR_HEX(0xFFFFFF);
-		btn_onoff_pr_hos_style.body.opa = 35;
+		lv_obj_set_style_bg_color(btn, lv_color_white(), LV_STATE_PRESSED);
+		lv_obj_set_style_bg_opa(btn, 35, LV_STATE_PRESSED);
 	}
-	else
-		btn_onoff_pr_hos_style.body.main_color = LV_COLOR_HEX(theme_bg_color ? (theme_bg_color + 0x101010) : 0x2D2D2D); // COLOR_HOS_BG_LIGHT.
-	btn_onoff_pr_hos_style.body.grad_color = btn_onoff_pr_hos_style.body.main_color;
-	btn_onoff_pr_hos_style.text.color = th->btn.pr->text.color;
-	btn_onoff_pr_hos_style.body.empty = 0;
+	lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, LV_STATE_CHECKED);
+	lv_obj_set_style_pad_hor(btn, LV_DPI / 4, 0);
 
-	lv_obj_t *label_btn = lv_label_create(btn, NULL);
-	lv_obj_t *label_btnsw = NULL;
+	lv_obj_set_checkable(btn, true);
+	lv_obj_set_size(btn, LV_PCT(100), LV_DPI / 2);
 
-	lv_label_set_recolor(label_btn, true);
-	label_btnsw = lv_label_create(btn, NULL);
-	lv_label_set_recolor(label_btnsw, true);
-	lv_btn_set_layout(btn, LV_LAYOUT_OFF);
+	lv_obj_t *label_btn = nyx_label_create(btn, btn_name);
+	lv_obj_align(label_btn, LV_ALIGN_LEFT_MID, 0, 0);
 
-	lv_btn_set_style(btn, LV_BTN_STYLE_REL, &btn_onoff_rel_hos_style);
-	lv_btn_set_style(btn, LV_BTN_STYLE_PR, &btn_onoff_pr_hos_style);
-	lv_btn_set_style(btn, LV_BTN_STYLE_TGL_REL, &btn_onoff_rel_hos_style);
-	lv_btn_set_style(btn, LV_BTN_STYLE_TGL_PR, &btn_onoff_pr_hos_style);
-
-	lv_btn_set_fit(btn, false, true);
-	lv_obj_set_width(btn, lv_obj_get_width(parent));
-	lv_btn_set_toggle(btn, true);
-
-	lv_label_set_text(label_btn, btn_name);
-
-	lv_label_set_text(label_btnsw, "#D0D0D0 OFF#");
-	lv_obj_align(label_btn, btn, LV_ALIGN_IN_LEFT_MID, LV_DPI / 4, 0);
-	lv_obj_align(label_btnsw, btn, LV_ALIGN_IN_RIGHT_MID, -LV_DPI / 4, -LV_DPI / 10);
+	lv_obj_t *sw = lv_switch_create(btn);
+	lv_obj_set_clickable(sw, false);
+	lv_obj_set_size(sw, 56, 30);
+	lv_obj_align(sw, LV_ALIGN_RIGHT_MID, 0, 0);
 
 	if (action)
-		lv_btn_set_action(btn, LV_BTN_ACTION_CLICK, action);
+		nyx_obj_set_action(btn, action);
 }
 
-static void _create_text_button(lv_theme_t *th, lv_obj_t *parent, lv_obj_t *btn, const char *btn_name, lv_action_t action)
+static void _create_tab_about(lv_obj_t * parent)
 {
-	// Create buttons that are flat and only have a text label.
-	static lv_style_t btn_onoff_rel_hos_style, btn_onoff_pr_hos_style;
-	lv_style_copy(&btn_onoff_rel_hos_style, th->btn.rel);
-	btn_onoff_rel_hos_style.body.shadow.width = 0;
-	btn_onoff_rel_hos_style.body.border.width = 0;
-	btn_onoff_rel_hos_style.body.radius = 0;
-	btn_onoff_rel_hos_style.body.padding.hor = LV_DPI / 4;
-	btn_onoff_rel_hos_style.body.empty = 1;
+	lv_obj_t * lbl_credits = nyx_label_create(parent, NULL);
 
-	lv_style_copy(&btn_onoff_pr_hos_style, &btn_onoff_rel_hos_style);
-	if (hekate_bg)
-	{
-		btn_onoff_pr_hos_style.body.main_color = LV_COLOR_HEX(0xFFFFFF);
-		btn_onoff_pr_hos_style.body.opa = 35;
-	}
-	else
-		btn_onoff_pr_hos_style.body.main_color = LV_COLOR_HEX(theme_bg_color ? (theme_bg_color + 0x101010) : 0x2D2D2D); // COLOR_HOS_BG_LIGHT
-	btn_onoff_pr_hos_style.body.grad_color = btn_onoff_pr_hos_style.body.main_color;
-	btn_onoff_pr_hos_style.text.color = th->btn.pr->text.color;
-	btn_onoff_pr_hos_style.body.empty = 0;
-
-	lv_obj_t *label_btn = lv_label_create(btn, NULL);
-
-	lv_label_set_recolor(label_btn, true);
-
-	lv_btn_set_style(btn, LV_BTN_STYLE_REL, &btn_onoff_rel_hos_style);
-	lv_btn_set_style(btn, LV_BTN_STYLE_PR, &btn_onoff_pr_hos_style);
-	lv_btn_set_style(btn, LV_BTN_STYLE_TGL_REL, &btn_onoff_rel_hos_style);
-	lv_btn_set_style(btn, LV_BTN_STYLE_TGL_PR, &btn_onoff_pr_hos_style);
-
-	lv_btn_set_fit(btn, true, true);
-
-	lv_label_set_text(label_btn, btn_name);
-
-	if (action)
-		lv_btn_set_action(btn, LV_BTN_ACTION_CLICK, action);
-}
-
-static void _create_tab_about(lv_theme_t * th, lv_obj_t * parent)
-{
-	lv_obj_t * lbl_credits = lv_label_create(parent, NULL);
-
-	lv_obj_align(lbl_credits, NULL, LV_ALIGN_IN_TOP_LEFT, LV_DPI / 2, LV_DPI / 2);
-	lv_label_set_style(lbl_credits, &monospace_text);
-	lv_label_set_recolor(lbl_credits, true);
-	lv_label_set_static_text(lbl_credits,
+	lv_obj_align(lbl_credits, LV_ALIGN_TOP_LEFT, LV_DPI / 2, LV_DPI / 2);
+	lv_obj_add_style(lbl_credits, &nyx_st.mono, 0);
+	lv_label_set_text_static(lbl_credits,
 		"#C7EA46 hekate# (c) 2018,      #C7EA46 naehrwert#, #C7EA46 st4rk#\n"
 		"       (c) 2018-2026, #C7EA46 CTCaer#\n"
 		"\n"
@@ -1411,8 +2123,8 @@ static void _create_tab_about(lv_theme_t * th, lv_obj_t * parent)
 		"              Shiny Quagsire, WinterMute\n"
 		"\n"
 		"Open source and free packages used:                    \n" // Label width alignment padding.
-		" - Littlev Graphics Library,\n"
-		"   Copyright (c) 2016-2018, Gabor Kiss-Vamosi\n\n"
+		" - LVGL,\n"
+		"   Copyright (c) 2016-2026, LVGL Kft\n\n"
 		" - FatFs R0.13c,\n"
 		"   Copyright (c) 2006-2018, ChaN\n"
 		"   Copyright (c) 2018-2022, CTCaer\n\n"
@@ -1425,12 +2137,9 @@ static void _create_tab_about(lv_theme_t * th, lv_obj_t * parent)
 		"   Copyright (c) 2018, M4xw"
 	);
 
-	lv_obj_t * lbl_octopus = lv_label_create(parent, NULL);
-	lv_obj_align(lbl_octopus, lbl_credits, LV_ALIGN_OUT_RIGHT_TOP, -LV_DPI / 10, 0);
-	lv_label_set_style(lbl_octopus, &monospace_text);
-	lv_label_set_recolor(lbl_octopus, true);
-
-	lv_label_set_static_text(lbl_octopus,
+	lv_obj_t * lbl_octopus = nyx_label_create(parent, NULL);
+	lv_obj_add_style(lbl_octopus, &nyx_st.mono, 0);
+	lv_label_set_text_static(lbl_octopus,
 		"\n#00CCFF                          ___#\n"
 		"#00CCFF                       .-'   `'.#\n"
 		"#00CCFF                      /         \\#\n"
@@ -1450,21 +2159,21 @@ static void _create_tab_about(lv_theme_t * th, lv_obj_t * parent)
 		"#00CCFF              (/`    ( (`          ) )  '-;    ##00FFCC [switchbrew]#\n"
 		"#00CCFF               `      '-;         (-'#"
 	);
+	lv_obj_align_to(lbl_octopus, lbl_credits, LV_ALIGN_OUT_RIGHT_TOP, -LV_DPI / 10, 0);
 
-	lv_obj_t *hekate_img = lv_img_create(parent, NULL);
-	lv_img_set_src(hekate_img, &hekate_logo);
-	lv_obj_align(hekate_img, lbl_octopus, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI * 2 / 3);
+	lv_obj_t *hekate_img = lv_image_create(parent);
+	lv_image_set_src(hekate_img, &hekate_logo);
+	lv_obj_align_to(hekate_img, lbl_octopus, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI * 2 / 3);
 
-	lv_obj_t *ctcaer_img = lv_img_create(parent, NULL);
-	lv_img_set_src(ctcaer_img, &ctcaer_logo);
-	lv_obj_align(ctcaer_img, lbl_octopus, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, LV_DPI * 2 / 3);
+	lv_obj_t *ctcaer_img = lv_image_create(parent);
+	lv_image_set_src(ctcaer_img, &ctcaer_logo);
+	lv_obj_align_to(ctcaer_img, lbl_octopus, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, LV_DPI * 2 / 3);
 
 	char version[32];
 	s_printf(version, "Nyx %s%d.%d.%d%c", NYX_VER_RL ? "v" : "", NYX_VER_MJ, NYX_VER_MN, NYX_VER_HF, NYX_VER_RL > 'A' ? NYX_VER_RL : 0);
-	lv_obj_t * lbl_ver = lv_label_create(parent, NULL);
-	lv_obj_align(lbl_ver, ctcaer_img, LV_ALIGN_OUT_BOTTOM_RIGHT, -LV_DPI / 20, LV_DPI / 4);
-	lv_label_set_style(lbl_ver, &monospace_text);
-	lv_label_set_text(lbl_ver, version);
+	lv_obj_t * lbl_ver = nyx_label_create(parent, version);
+	lv_obj_add_style(lbl_ver, &nyx_st.mono, 0);
+	lv_obj_align_to(lbl_ver, ctcaer_img, LV_ALIGN_OUT_BOTTOM_RIGHT, -LV_DPI / 20, LV_DPI / 4);
 }
 
 static void _update_status_bar(void *params)
@@ -1494,17 +2203,13 @@ static void _update_status_bar(void *params)
 		label = (char *)malloc(512);
 
 	// Set time and SoC temperature.
-	s_printf(label, "%02d:%02d "SYMBOL_DOT" "SYMBOL_TEMPERATURE" %02d.%d",
+	s_printf(label, SYMBOL_CLOCK"  %02d:%02d   "SYMBOL_TEMPERATURE" %02d.%d \xC2\xB0""C",
 		time.hour, time.min, soc_temp_dec, (soc_temp & 0xFF) / 10);
 
 	lv_label_set_text(status_bar.time_temp, label);
 
-	lv_obj_realign(status_bar.temp_symbol);
-	lv_obj_realign(status_bar.temp_degrees);
-	lv_obj_realign(status_bar.usb);
-
 	// Set battery percent and charging symbol.
-	s_printf(label, " "SYMBOL_DOT" %d.%d%% ", (batt_percent >> 8) & 0xFF, (batt_percent & 0xFF) / 26);
+	s_printf(label, "%d.%d%% ", (batt_percent >> 8) & 0xFF, (batt_percent & 0xFF) / 26);
 
 	u8 batt_level = (batt_percent >> 8) & 0xFF;
 	if (batt_level > 80)
@@ -1523,7 +2228,6 @@ static void _update_status_bar(void *params)
 		strcat(label, " #FFDD00 "SYMBOL_CHARGE"#");
 
 	lv_label_set_text(status_bar.battery, label);
-	lv_obj_realign(status_bar.battery);
 
 	// Set battery current draw and voltage.
 	s_printf(label, "#%s%d", batt_curr >= 0 ? "96FF00 +" : "FF3C28 ", batt_curr / 1000);
@@ -1533,32 +2237,21 @@ static void _update_status_bar(void *params)
 		voltage_empty ? "#FF8000 " : "", batt_volt,  voltage_empty ? " "SYMBOL_WARNING"#" : "");
 
 	lv_label_set_text(status_bar.battery_more, label);
-	lv_obj_realign(status_bar.battery_more);
 }
 
-static lv_res_t _create_mbox_payloads(lv_obj_t *btn)
+static lv_result_t _create_mbox_payloads(lv_obj_t *btn)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\251", "\222Cancel", "\251", "" };
-	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES * 5 / 9);
-
-	lv_mbox_set_text(mbox, "Select a payload to launch:");
+	lv_obj_t *mbox = nyx_mbox_create("Select a payload to launch:", NULL, NULL, LV_HOR_RES * 5 / 9);
 
 	// Create a list with all found payloads.
-	//! TODO: SHould that be tabs with buttons? + Icon support?
-	lv_obj_t *list = lv_list_create(mbox, NULL);
+	lv_obj_t *list = nyx_list_create(nyx_mbox_get_content(mbox));
 	payload_list = list;
 	lv_obj_set_size(list, LV_HOR_RES * 3 / 7, LV_VER_RES * 3 / 7);
-	lv_list_set_single_mode(list, true);
 
 	if (sd_mount())
 	{
-		lv_mbox_set_text(mbox, "#FFDD00 Failed to init SD!#");
+		nyx_mbox_set_text(mbox, "#FFDD00 Failed to init SD!#");
 
 		goto out_end;
 	}
@@ -1573,27 +2266,18 @@ static lv_res_t _create_mbox_payloads(lv_obj_t *btn)
 		{
 			if (!filelist->name[i])
 				break;
-			lv_list_add(list, NULL, filelist->name[i], launch_payload);
+			nyx_list_add(list, NULL, filelist->name[i], launch_payload);
 			i++;
 		}
 		free(filelist);
 	}
 
 out_end:
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
+	nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
-typedef struct _launch_menu_entries_t
-{
-	lv_obj_t *btn[20];
-	lv_obj_t *label[20];
-} launch_menu_entries_t;
 
-static launch_menu_entries_t launch_ctxt;
 static lv_obj_t *launch_bg = NULL;
 static bool launch_bg_done = false;
 
@@ -1602,111 +2286,91 @@ void nyx_launch_hos(u8 idx, u8 more_cfg)
 	_launch_hos(idx, more_cfg);
 }
 
-static lv_res_t _launch_more_cfg_action(lv_obj_t *btn)
+static lv_result_t _launch_more_cfg_action(lv_obj_t *btn)
 {
-	lv_btn_ext_t *ext = lv_obj_get_ext_attr(btn);
+	_launch_hos(nyx_obj_get_idx(btn), 1);
 
-	_launch_hos(ext->idx, 1);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _win_launch_close_action(lv_obj_t * btn)
+static void _launch_bg_hide()
 {
-	// Cleanup icons.
-	for (u32 i = 0; i < (n_cfg.entries_5_col ? 10 : 8); i++)
+	if (n_cfg.home_screen && !launch_bg_done && hekate_bg)
 	{
-		lv_obj_t *btns = launch_ctxt.btn[i];
-		lv_btn_ext_t *ext = lv_obj_get_ext_attr(btns);
-		if (ext->idx)
+		lv_obj_set_hidden(launch_bg, true);
+		launch_bg_done = true;
+	}
+}
+
+static lv_result_t _win_launch_close_action(lv_obj_t * btn)
+{
+	lv_obj_t *win = nyx_win_from_obj(btn);
+	lv_obj_t *grid = lv_obj_get_child(nyx_win_get_content(win), 0);
+
+	// Cleanup icons.
+	for (u32 i = 0; grid && i < lv_obj_get_child_count(grid); i++)
+	{
+		lv_obj_t *entry = lv_obj_get_child(lv_obj_get_child(grid, i), 0);
+		lv_obj_t *img = entry ? lv_obj_get_child(entry, 0) : NULL;
+		if (!img || !lv_obj_check_type(img, &lv_image_class))
+			continue;
+
+		lv_image_dsc_t *src = (lv_image_dsc_t *)lv_image_get_src(img);
+
+		// Avoid freeing base icons.
+		if ((src != icon_switch) && (src != icon_payload))
 		{
-			// This gets latest object, which is the button overlay. So iterate 2 times.
-			lv_obj_t * img = lv_obj_get_child(btns, NULL);
-			img = lv_obj_get_child(btns, img);
-
-			lv_img_dsc_t *src = (lv_img_dsc_t *)lv_img_get_src(img);
-
-			// Avoid freeing base icons.
-			if ((src != icon_switch) && (src != icon_payload))
-				free(src);
+			lv_image_set_src(img, NULL);
+			free(src);
 		}
 	}
 
-	lv_obj_t * win = lv_win_get_from_btn(btn);
+	lv_obj_delete(win);
 
-	lv_obj_del(win);
-
-	if (n_cfg.home_screen && !launch_bg_done && hekate_bg)
-	{
-		lv_obj_set_opa_scale_enable(launch_bg, true);
-		lv_obj_set_opa_scale(launch_bg, LV_OPA_TRANSP);
-		//if (launch_bg)
-		//	lv_obj_del(launch_bg); //! TODO: Find why it hangs.
-		launch_bg_done = true;
-	}
+	_launch_bg_hide();
 
 	close_btn = NULL;
 
-	return LV_RES_INV;
+	return LV_RESULT_INVALID;
 }
 
-static lv_res_t _win_launch_list_close_action(lv_obj_t * btn)
+static lv_result_t _win_launch_list_close_action(lv_obj_t * btn)
 {
-	lv_obj_t * win = lv_win_get_from_btn(btn);
+	lv_obj_delete(nyx_win_from_obj(btn));
 
-	lv_obj_del(win);
-
-	if (n_cfg.home_screen && !launch_bg_done && hekate_bg)
-	{
-		lv_obj_set_opa_scale_enable(launch_bg, true);
-		lv_obj_set_opa_scale(launch_bg, LV_OPA_TRANSP);
-		launch_bg_done = true;
-	}
+	_launch_bg_hide();
 
 	close_btn = NULL;
 
-	return LV_RES_INV;
+	return LV_RESULT_INVALID;
 }
 
 static lv_obj_t *create_window_launch(const char *win_title)
 {
-	static lv_style_t win_bg_style, win_header;
-
-	lv_style_copy(&win_bg_style, &lv_style_plain);
-	win_bg_style.body.main_color = lv_theme_get_current()->bg->body.main_color;
-	win_bg_style.body.grad_color = win_bg_style.body.main_color;
-
 	if (n_cfg.home_screen && !launch_bg_done && hekate_bg)
 	{
-		lv_obj_t *img = lv_img_create(lv_scr_act(), NULL);
-		lv_img_set_src(img, hekate_bg);
+		lv_obj_t *img = lv_image_create(lv_screen_active());
+		lv_image_set_src(img, hekate_bg);
 
 		launch_bg = img;
 	}
 
-	lv_obj_t *win = lv_win_create(lv_scr_act(), NULL);
-	lv_win_set_title(win, win_title);
-
-	lv_obj_set_size(win, LV_HOR_RES, LV_VER_RES);
+	lv_obj_t *win = _create_window(win_title, NYX_WIN_HEIGHT);
 
 	if (n_cfg.home_screen && !launch_bg_done && hekate_bg)
 	{
-		lv_style_copy(&win_header, lv_theme_get_current()->win.header);
-		win_header.body.opa = LV_OPA_TRANSP;
-
-		win_bg_style.body.opa = LV_OPA_TRANSP;
-		lv_win_set_style(win, LV_WIN_STYLE_HEADER, &win_header);
+		lv_obj_set_style_bg_opa(win, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_opa(nyx_win_get_header(win), LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_opa(nyx_win_get_footer(win), LV_OPA_TRANSP, 0);
 	}
 
-	lv_win_set_style(win, LV_WIN_STYLE_BG, &win_bg_style);
+	close_btn = _win_add_close(win, n_cfg.launch_list ? _win_launch_list_close_action : _win_launch_close_action);
 
-	close_btn = lv_win_add_btn(win, NULL, SYMBOL_CLOSE" Close", n_cfg.launch_list ? _win_launch_list_close_action : _win_launch_close_action);
-
-	return win;
+	return nyx_win_get_content(win);
 }
 
-static lv_res_t _launch_action(lv_obj_t *btn);
-static lv_res_t logs_onoff_toggle(lv_obj_t *btn);
+static lv_result_t _launch_action(lv_obj_t *btn);
+static lv_result_t logs_onoff_toggle(lv_obj_t *btn);
 
 static u32 _launch_list_add_entries(lv_obj_t *list, const char *ini_path, bool ini_dir, bool more_cfg, u32 entry_idx)
 {
@@ -1732,12 +2396,12 @@ static u32 _launch_list_add_entries(lv_obj_t *list, const char *ini_path, bool i
 		char *name = malloc(strlen(ini_sec->name) + 16);
 		s_printf(name, "%s%s", ini_sec->name, autoboot ? "   "SYMBOL_OK : "");
 
-		lv_obj_t *btn = lv_list_add(list, payload ? SYMBOL_DOWNLOAD : SYMBOL_GPS, name, more_cfg ? _launch_more_cfg_action : _launch_action);
-		lv_btn_ext_t *ext = lv_obj_get_ext_attr(btn);
-		ext->idx = entry_idx;
+		lv_obj_t *btn = nyx_list_add(list, payload ? SYMBOL_DOWNLOAD : SYMBOL_GPS, name, more_cfg ? _launch_more_cfg_action : _launch_action);
+		nyx_obj_set_idx(btn, entry_idx);
+		free(name);
 
 		if (autoboot)
-			lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
+			lv_obj_set_checked(btn, true);
 
 		entry_idx++;
 	}
@@ -1747,17 +2411,15 @@ static u32 _launch_list_add_entries(lv_obj_t *list, const char *ini_path, bool i
 	return entry_idx;
 }
 
-static lv_res_t _create_window_home_launch_list(bool more_cfg, bool combined_cfg)
+static lv_result_t _create_window_home_launch_list(bool more_cfg, bool combined_cfg)
 {
 	lv_obj_t *win = create_window_launch(SYMBOL_GPS" Launch");
 
-	lv_win_add_btn(win, NULL, SYMBOL_LIST" Logs #D0D0D0 OFF#", logs_onoff_toggle);
+	_win_add_toggle_left(win, SYMBOL_LIST" Logs", logs_onoff_toggle);
 	launch_logs_enable = false;
 
-	lv_obj_t *list = lv_list_create(win, NULL);
-	lv_obj_set_size(list, LV_HOR_RES - 2 * LV_DPI / 4, 572);
-	lv_obj_set_pos(list, LV_DPI / 4, 0);
-	lv_list_set_single_mode(list, true);
+	lv_obj_t *list = nyx_list_create(win);
+	lv_obj_set_size(list, LV_PCT(100), LV_PCT(100));
 
 	u32 entries = 0;
 
@@ -1774,114 +2436,36 @@ static lv_res_t _create_window_home_launch_list(bool more_cfg, bool combined_cfg
 out:
 	if (!entries)
 	{
-		lv_obj_t *label_error = lv_label_create(win, NULL);
-		lv_label_set_recolor(label_error, true);
-		lv_label_set_static_text(label_error,
+		lv_obj_delete(list);
+		lv_obj_t *label_error = nyx_label_create(win, NULL);
+		lv_label_set_text_static(label_error,
 			"#FFDD00 No boot entries found...#\n"
 			"Check that #96FF00 bootloader/hekate_ipl.ini# or #96FF00 bootloader/ini/#\n"
 			"contain at least one entry.");
-		lv_obj_set_pos(label_error, 19, 0);
 	}
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _launch_action(lv_obj_t *btn)
+static lv_result_t _launch_action(lv_obj_t *btn)
 {
-	lv_btn_ext_t *ext = lv_obj_get_ext_attr(btn);
+	_launch_hos(nyx_obj_get_idx(btn), 0);
 
-	_launch_hos(ext->idx, 0);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t logs_onoff_toggle(lv_obj_t *btn)
+static lv_result_t logs_onoff_toggle(lv_obj_t *btn)
 {
-	launch_logs_enable = !launch_logs_enable;
+	launch_logs_enable = lv_obj_is_checked(btn);
 
-	lv_obj_t *label_btn = lv_obj_get_child(btn, NULL);
-
-	char label_text[64];
-	strcpy(label_text, lv_label_get_text(label_btn));
-	label_text[strlen(label_text) - 12] = 0;
-
-	if (!launch_logs_enable)
-	{
-		strcat(label_text, "#D0D0D0 OFF#");
-		lv_label_set_text(label_btn, label_text);
-	}
-	else
-	{
-		s_printf(label_text, "%s%s%s", label_text, text_color, " ON #");
-		lv_label_set_text(label_btn, label_text);
-	}
-
-	return LV_RES_OK;
+	return nyx_generic_onoff_toggle(btn);
 }
 
-typedef struct _launch_button_pos_t
-{
-	u16 btn_x;
-	u16 btn_y;
-	u16 lbl_x;
-	u16 lbl_y;
-} launch_button_pos_t;
-
-static const launch_button_pos_t launch_button_pos8[8] = {
-	// First row.
-	{  19,  36,   0, 245 },
-	{ 340,  36, 321, 245 },
-	{ 661,  36, 642, 245 },
-	{ 982,  36, 963, 245 },
-	// Second row.
-	{  19, 313,   0, 522 },
-	{ 340, 313, 321, 522 },
-	{ 661, 313, 642, 522 },
-	{ 982, 313, 963, 522 }
-};
-
-static const launch_button_pos_t launch_button_pos10[10] = {
-	// First row.
-	{ 19, 36,  0,  245},
-	{260, 36, 241, 245},
-	{501, 36, 482, 245},
-	{742, 36, 723, 245},
-	{983, 36, 964, 245},
-	// Second row.
-	{ 19, 313,   0, 522},
-	{260, 313, 241, 522},
-	{501, 313, 482, 522},
-	{742, 313, 723, 522},
-	{983, 313, 964, 522}
-};
-
-static lv_res_t _create_window_home_launch(lv_obj_t *btn)
+static lv_result_t _create_window_home_launch(lv_obj_t *btn)
 {
 	const u32 max_entries = n_cfg.entries_5_col ? 10 : 8;
-	const launch_button_pos_t *launch_button_pos = n_cfg.entries_5_col ? launch_button_pos10 : launch_button_pos8;
 
 	char *icon_path;
-
-	static lv_style_t btn_home_noborder_rel;
-	lv_style_copy(&btn_home_noborder_rel, lv_theme_get_current()->btn.rel);
-	btn_home_noborder_rel.body.opa = LV_OPA_0;
-	btn_home_noborder_rel.body.border.width = 4;
-	btn_home_noborder_rel.body.border.opa = LV_OPA_0;
-
-	static lv_style_t btn_home_transp_rel;
-	lv_style_copy(&btn_home_transp_rel, lv_theme_get_current()->btn.rel);
-	btn_home_transp_rel.body.opa = LV_OPA_0;
-	btn_home_transp_rel.body.border.width = 4;
-
-	static lv_style_t btn_home_transp_pr;
-	lv_style_copy(&btn_home_transp_pr, lv_theme_get_current()->btn.pr);
-	btn_home_transp_pr.body.main_color = LV_COLOR_HEX(0xFFFFFF);
-	btn_home_transp_pr.body.grad_color = btn_home_transp_pr.body.main_color;
-	btn_home_transp_pr.body.opa = LV_OPA_30;
-
-	static lv_style_t btn_label_home_transp;
-	lv_style_copy(&btn_label_home_transp, lv_theme_get_current()->cont);
-	btn_label_home_transp.body.opa = LV_OPA_TRANSP;
 
 	lv_obj_t *win;
 
@@ -1889,7 +2473,7 @@ static lv_res_t _create_window_home_launch(lv_obj_t *btn)
 	bool combined_cfg = false;
 	if (btn)
 	{
-		if (strcmp(lv_label_get_text(lv_obj_get_child(btn, NULL)) + 8,"Launch#"))
+		if (nyx_obj_get_idx(btn))
 			more_cfg = true;
 	}
 	else
@@ -1915,60 +2499,26 @@ static lv_res_t _create_window_home_launch(lv_obj_t *btn)
 	else
 		win = create_window_launch(SYMBOL_GPS" More Configurations");
 
-	lv_win_add_btn(win, NULL, SYMBOL_LIST" Logs #D0D0D0 OFF#", logs_onoff_toggle);
+	_win_add_toggle_left(win, SYMBOL_LIST" Logs", logs_onoff_toggle);
 	launch_logs_enable = false;
 
-	lv_cont_set_fit(lv_page_get_scrl(lv_win_get_content(win)), false, false);
-	lv_page_set_scrl_height(lv_win_get_content(win), 572);
-
-	lv_btn_ext_t * ext;
-	lv_obj_t *btn_boot_entry;
-	lv_obj_t *boot_entry_lbl_cont;
-	lv_obj_t *boot_entry_label;
-	bool no_boot_entries = false;
+	lv_obj_set_scrollable(win, false);
 
 	// Create Boot Entry buttons.
 	// Buttons are 200 x 200 with 4 pixel borders.
 	// Icons must be <= 192 x 192.
-	// Create first Button.
-	btn_boot_entry = lv_btn_create(win, NULL);
-	launch_ctxt.btn[0] = btn_boot_entry;
-	lv_obj_set_size(btn_boot_entry, 200, 200);
-	lv_obj_set_pos(btn_boot_entry, launch_button_pos[0].btn_x, launch_button_pos[0].btn_y);
-	lv_obj_set_opa_scale(btn_boot_entry, LV_OPA_0);
-	lv_obj_set_opa_scale_enable(btn_boot_entry, true);
-	lv_btn_set_layout(btn_boot_entry, LV_LAYOUT_OFF);
+	const u32 cols   = n_cfg.entries_5_col ? 5 : 4;
+	const u32 slot_w = n_cfg.entries_5_col ? 230 : 238;
+	const u32 gap    = n_cfg.entries_5_col ? 16 : 24;
 
-	boot_entry_lbl_cont = lv_cont_create(win, NULL);
-	boot_entry_label = lv_label_create(boot_entry_lbl_cont, NULL);
-	lv_obj_set_style(boot_entry_label, &hint_small_style_white);
-	lv_label_set_text(boot_entry_label, "");
-	launch_ctxt.label[0] = boot_entry_label;
-
-	lv_cont_set_fit(boot_entry_lbl_cont, false, false);
-	lv_cont_set_layout(boot_entry_lbl_cont, LV_LAYOUT_CENTER);
-	lv_obj_set_size(boot_entry_lbl_cont, 238, 20);
-	lv_obj_set_pos(boot_entry_lbl_cont, launch_button_pos[0].lbl_x, launch_button_pos[0].lbl_y);
-	lv_obj_set_style(boot_entry_lbl_cont, &btn_label_home_transp);
-
-	// Create the rest of the buttons.
-	for (u32 btn_idx = 1; btn_idx < (n_cfg.entries_5_col ? 10 : 8); btn_idx++)
-	{
-		btn_boot_entry = lv_btn_create(win, btn_boot_entry);
-		launch_ctxt.btn[btn_idx] = btn_boot_entry;
-		lv_obj_set_pos(btn_boot_entry, launch_button_pos[btn_idx].btn_x, launch_button_pos[btn_idx].btn_y);
-
-		boot_entry_lbl_cont = lv_cont_create(win, boot_entry_lbl_cont);
-		boot_entry_label = lv_label_create(boot_entry_lbl_cont, boot_entry_label);
-		lv_obj_set_pos(boot_entry_lbl_cont, launch_button_pos[btn_idx].lbl_x, launch_button_pos[btn_idx].lbl_y);
-		launch_ctxt.label[btn_idx] = boot_entry_label;
-	}
-
-	// Create colorized icon style based on its parent style.
-	static lv_style_t img_style;
-	lv_style_copy(&img_style, &lv_style_plain);
-	img_style.image.color = COLOR_HOS_TURQUOISE_EX(n_cfg.theme_color);
-	img_style.image.intense = LV_OPA_COVER;
+	lv_obj_t *grid = lv_obj_create(win);
+	lv_obj_set_scrollable(grid, false);
+	lv_obj_set_size(grid, cols * slot_w + (cols - 1) * gap, LV_SIZE_CONTENT);
+	lv_obj_align(grid, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_column(grid, gap, 0);
+	lv_obj_set_style_pad_row(grid, 20, 0);
 
 	// Parse ini boot entries and set buttons/icons.
 	char *tmp_path = malloc(1024);
@@ -2011,8 +2561,7 @@ ini_parsing:
 		bool payload = false;
 		bool img_colorize = false;
 		bool img_noborder = false;
-		lv_img_dsc_t *bmp = NULL;
-		lv_obj_t *img = NULL;
+		lv_image_dsc_t *bmp = NULL;
 
 		// Check for icons.
 		LIST_FOREACH_ENTRY(ini_kv_t, kv, &ini_sec->kvs, link)
@@ -2084,9 +2633,6 @@ ini_parsing:
 			}
 		}
 
-		// Enable button.
-		lv_obj_set_opa_scale(launch_ctxt.btn[curr_btn_idx], LV_OPA_COVER);
-
 		// Default to switch logo if no icon found at all.
 		if (!bmp)
 		{
@@ -2096,74 +2642,65 @@ ini_parsing:
 				img_colorize = true;
 		}
 
-		//Set icon.
-		if (bmp)
+		lv_obj_t *slot = lv_obj_create(grid);
+		lv_obj_set_scrollable(slot, false);
+		lv_obj_set_size(slot, n_cfg.entries_5_col ? 230 : 238, LV_SIZE_CONTENT);
+		lv_obj_set_flex_flow(slot, LV_FLEX_FLOW_COLUMN);
+		lv_obj_set_flex_align(slot, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		lv_obj_set_style_pad_row(slot, 12, 0);
+
+		lv_obj_t *entry = lv_button_create(slot);
+		lv_obj_set_size(entry, 200, 200);
+		lv_obj_set_style_pad_all(entry, 0, 0);
+		lv_obj_set_style_radius(entry, 16, 0);
+		lv_obj_set_style_clip_corner(entry, true, 0);
+		lv_obj_set_style_bg_color(entry, nyx_pal.bar, 0);
+		lv_obj_set_style_bg_opa(entry, img_noborder ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+		lv_obj_set_style_border_width(entry, 4, 0);
+		lv_obj_set_style_border_opa(entry, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_border_color(entry, nyx_pal.accent, LV_STATE_PRESSED);
+		lv_obj_set_style_border_opa(entry, LV_OPA_COVER, LV_STATE_PRESSED);
+		lv_obj_set_style_transform_width(entry, -6, LV_STATE_PRESSED);
+		lv_obj_set_style_transform_height(entry, -6, LV_STATE_PRESSED);
+
+		lv_obj_t *img = lv_image_create(entry);
+		lv_image_set_src(img, bmp);
+		lv_obj_set_style_radius(img, 12, 0);
+		lv_obj_set_style_clip_corner(img, true, 0);
+		lv_obj_center(img);
+		if (img_colorize)
 		{
-			img = lv_img_create(launch_ctxt.btn[curr_btn_idx], NULL);
-
-			if (img_colorize)
-				lv_img_set_style(img, &img_style);
-
-			lv_img_set_src(img, bmp);
+			lv_obj_set_style_image_recolor(img, COLOR_HOS_TURQUOISE_EX(n_cfg.theme_color), 0);
+			lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
 		}
 
-		// Add button mask/radius and align icon.
-		lv_obj_t *btns = lv_btn_create(launch_ctxt.btn[curr_btn_idx], NULL);
-		u32 btn_width = 200;
-		u32 btn_height = 200;
-		if (img_noborder)
+		bool autoboot = !more_cfg ? (h_cfg.autoboot == entry_idx && !h_cfg.autoboot_list) : (h_cfg.autoboot == entry_idx && h_cfg.autoboot_list);
+		if (autoboot)
 		{
-			btn_width = bmp->header.w + 4;
-			btn_height = bmp->header.h + 4;
+			lv_obj_t *badge = lv_obj_create(entry);
+			lv_obj_set_size(badge, 36, 36);
+			lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
+			lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+			lv_obj_set_style_bg_color(badge, nyx_pal.accent, 0);
+			lv_obj_set_clickable(badge, false);
+			lv_obj_align(badge, LV_ALIGN_TOP_RIGHT, -8, 8);
 
-			if (btn_width > 200)
-				btn_width = 200;
-			if (btn_height > 200)
-				btn_height = 200;
-
-			lv_btn_set_style(launch_ctxt.btn[curr_btn_idx], LV_BTN_STYLE_REL, &btn_home_noborder_rel);
-			lv_btn_set_style(launch_ctxt.btn[curr_btn_idx], LV_BTN_STYLE_PR,  &btn_home_noborder_rel);
+			lv_obj_t *mark = lv_label_create(badge);
+			lv_obj_set_style_text_color(mark, lv_color_black(), 0);
+			lv_label_set_text_static(mark, SYMBOL_OK);
+			lv_obj_center(mark);
 		}
-		lv_obj_set_size(btns, btn_width, btn_height);
-		lv_btn_set_style(btns, LV_BTN_STYLE_REL, img_noborder ? &btn_home_noborder_rel : &btn_home_transp_rel);
-		lv_btn_set_style(btns, LV_BTN_STYLE_PR, &btn_home_transp_pr);
 
-		// Button transparency if custom background, but loses color.
-		// if (!btn && hekate_bg && !img_noborder)
-		// {
-		// 	lv_btn_set_style(launch_ctxt.btn[curr_btn_idx], LV_BTN_STYLE_REL, &btn_transp_rel);
-		// 	lv_btn_set_style(launch_ctxt.btn[curr_btn_idx], LV_BTN_STYLE_PR,  &btn_transp_pr);
-		// 	lv_btn_set_style(btns, LV_BTN_STYLE_REL, &btn_home_noborder_rel);
-		// }
+		// Set autoboot index and action.
+		nyx_obj_set_idx(entry, entry_idx);
+		nyx_obj_set_action(entry, !more_cfg ? _launch_action : _launch_more_cfg_action);
 
-		if (img)
-			lv_obj_align(img, NULL, LV_ALIGN_CENTER, 0, 0);
-		if (img_noborder)
-			lv_obj_align(btns, NULL, LV_ALIGN_CENTER, 0, 0);
-
-		// Set autoboot index.
-		ext = lv_obj_get_ext_attr(btns);
-		ext->idx = entry_idx;
-		ext = lv_obj_get_ext_attr(launch_ctxt.btn[curr_btn_idx]); // Redundancy.
-		ext->idx = entry_idx;
-
-		// Set action.
-		if (!more_cfg)
-			lv_btn_set_action(btns, LV_BTN_ACTION_CLICK, _launch_action);
-		else
-			lv_btn_set_action(btns, LV_BTN_ACTION_CLICK, _launch_more_cfg_action);
-
-		// Set button's label text.
-		lv_label_set_text(launch_ctxt.label[curr_btn_idx], ini_sec->name);
-		lv_obj_set_opa_scale(launch_ctxt.label[curr_btn_idx], LV_OPA_COVER);
-
-		// Set rolling text if name is too big.
-		int max_label_size = 238 - (n_cfg.entries_5_col ? 12 : 0);
-		if (lv_obj_get_width(launch_ctxt.label[curr_btn_idx]) > max_label_size)
-		{
-			lv_label_set_long_mode(launch_ctxt.label[curr_btn_idx], LV_LABEL_LONG_ROLL);
-			lv_obj_set_width(launch_ctxt.label[curr_btn_idx], max_label_size);
-		}
+		lv_obj_t *entry_label = lv_label_create(slot);
+		lv_obj_add_style(entry_label, &nyx_st.hint_white, 0);
+		lv_obj_set_style_text_align(entry_label, LV_TEXT_ALIGN_CENTER, 0);
+		lv_label_set_long_mode(entry_label, LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_size(entry_label, LV_PCT(100), lv_font_get_line_height(&nyx_font_20));
+		lv_label_set_text(entry_label, ini_sec->name);
 
 		entry_idx++;
 		curr_btn_idx++;
@@ -2177,179 +2714,131 @@ ini_parsing:
 
 ini_parse_failed:
 	// Reiterate the loop with more cfgs if combined.
-	if (combined_cfg && (curr_btn_idx < (n_cfg.entries_5_col ? 10 : 8)) && !more_cfg)
+	if (combined_cfg && (curr_btn_idx < max_entries) && !more_cfg)
 		goto ini_parsing;
 
 failed_sd_mount:
-	if (curr_btn_idx < 1)
-		no_boot_entries = true;
-
 	sd_unmount();
 
 	free(tmp_path);
 
+	if (curr_btn_idx && curr_btn_idx < cols)
+		lv_obj_set_width(grid, curr_btn_idx * slot_w + (curr_btn_idx - 1) * gap);
+
 	// No boot entries found.
-	if (no_boot_entries)
+	if (curr_btn_idx < 1)
 	{
-		lv_obj_t *label_error = lv_label_create(win, NULL);
-		lv_label_set_recolor(label_error, true);
+		lv_obj_t *label_error = nyx_label_create(grid, NULL);
 		if (!more_cfg)
 		{
-			lv_label_set_static_text(label_error,
+			lv_label_set_text_static(label_error,
 				"#FFDD00 No main boot entries found...#\n"
 				"Check that #96FF00 bootloader/hekate_ipl.ini# has boot entries\n"
 				"or use #C7EA46 More configs# button for more boot entries.");
 		}
 		else
 		{
-			lv_label_set_static_text(label_error,
+			lv_label_set_text_static(label_error,
 				"#FFDD00 No .ini or boot entries found...#\n"
 				"Check that a .ini file exists in #96FF00 bootloader/ini/#\n"
 				"and that it contains at least one entry.");
 		}
-
-		lv_obj_set_pos(label_error, 19, 0);
 	}
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static void _create_tab_home(lv_theme_t *th, lv_obj_t *parent)
+static lv_obj_t *_create_home_tile(lv_obj_t *parent, const char *symbol, const char *text, nyx_action_t action, u32 more_cfg)
 {
-	lv_page_set_scrl_layout(parent, LV_LAYOUT_OFF);
-	lv_page_set_scrl_fit(parent, false, false);
-	lv_page_set_scrl_height(parent, 592);
+	char btn_colored_text[64];
+
+	lv_obj_t *btn = lv_button_create(parent);
+	lv_obj_set_size(btn, 256, 256);
+	lv_obj_set_style_radius(btn, 24, 0);
+	if (hekate_bg)
+	{
+		lv_obj_add_style(btn, &nyx_st.transp_btn, 0);
+		lv_obj_add_style(btn, &nyx_st.transp_btn_pr, LV_STATE_PRESSED);
+	}
+
+	lv_obj_t *label_btn = nyx_label_create(btn, NULL);
+	lv_obj_set_style_text_font(label_btn, &nyx_symbol_120, 0);
+	s_printf(btn_colored_text, "%s %s#", text_color, symbol);
+	lv_label_set_text(label_btn, btn_colored_text);
+	lv_obj_align(label_btn, LV_ALIGN_CENTER, 0, -28);
+
+	lv_obj_t *label_btn2 = nyx_label_create(btn, NULL);
+	s_printf(btn_colored_text, "%s %s#", text_color, text);
+	lv_label_set_text(label_btn2, btn_colored_text);
+	lv_obj_align(label_btn2, LV_ALIGN_BOTTOM_MID, 0, -20);
+
+	nyx_obj_set_idx(btn, more_cfg);
+	nyx_obj_set_action(btn, action);
+
+	return btn;
+}
+
+static void _create_tab_home(lv_obj_t *parent)
+{
+	lv_obj_set_scrollable(parent, false);
 
 	char btn_colored_text[64];
 
 	// Set brand label.
-	lv_obj_t *label_brand = lv_label_create(parent, NULL);
-	lv_label_set_recolor(label_brand, true);
+	lv_obj_t *label_brand = nyx_label_create(parent, NULL);
+	lv_obj_add_style(label_brand, &nyx_st.title, 0);
 	s_printf(btn_colored_text, "%s%s", text_color, " hekate#");
 	lv_label_set_text(label_brand, btn_colored_text);
-	lv_obj_set_pos(label_brand, 50, 48);
+	lv_obj_set_pos(label_brand, 50, 40);
 
 	// Set tagline label.
-	lv_obj_t *label_tagline = lv_label_create(parent, NULL);
-	lv_obj_set_style(label_tagline, &hint_small_style_white);
-	lv_label_set_static_text(label_tagline, "THE ALL IN ONE BOOTLOADER FOR ALL YOUR NEEDS");
+	lv_obj_t *label_tagline = lv_label_create(parent);
+	lv_obj_add_style(label_tagline, &nyx_st.hint, 0);
+	lv_label_set_text_static(label_tagline, "THE ALL IN ONE BOOTLOADER FOR ALL YOUR NEEDS");
 	lv_obj_set_pos(label_tagline, 50, 82);
 
-	static lv_style_t icons;
-	lv_style_copy(&icons, th->label.prim);
-	icons.text.font = &hekate_symbol_120;
-
 	// Launch button.
-	lv_obj_t *btn_launch = lv_btn_create(parent, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn_launch, LV_BTN_STYLE_REL, &btn_transp_rel);
-		lv_btn_set_style(btn_launch, LV_BTN_STYLE_PR, &btn_transp_pr);
-	}
-	lv_obj_t *label_btn = lv_label_create(btn_launch, NULL);
-	lv_label_set_recolor(label_btn, true);
-	lv_obj_set_style(label_btn, &icons);
-	s_printf(btn_colored_text, "%s%s", text_color, " "SYMBOL_DOT"#");
-	lv_label_set_text(label_btn, btn_colored_text);
-	lv_btn_set_action(btn_launch, LV_BTN_ACTION_CLICK, _create_window_home_launch);
-	lv_obj_set_size(btn_launch, 256, 256);
-	lv_obj_set_pos(btn_launch, 50, 160);
-	lv_btn_set_layout(btn_launch, LV_LAYOUT_OFF);
-	lv_obj_align(label_btn, NULL, LV_ALIGN_CENTER, 0, -28);
-	lv_obj_t *label_btn2 = lv_label_create(btn_launch, NULL);
-	lv_label_set_recolor(label_btn2, true);
-	s_printf(btn_colored_text, "%s%s", text_color, " Launch#");
-	lv_label_set_text(label_btn2, btn_colored_text);
-	lv_obj_align(label_btn2, NULL, LV_ALIGN_IN_TOP_MID, 0, 174);
-
-	// More Configs button.
-	lv_obj_t *btn_more_cfg = lv_btn_create(parent, btn_launch);
-	label_btn = lv_label_create(btn_more_cfg, label_btn);
-	s_printf(btn_colored_text, "%s%s", text_color, " "SYMBOL_CLOCK"#");
-	lv_label_set_text(label_btn, btn_colored_text);
-	lv_btn_set_action(btn_more_cfg, LV_BTN_ACTION_CLICK, _create_window_home_launch);
-	lv_btn_set_layout(btn_more_cfg, LV_LAYOUT_OFF);
-	lv_obj_align(label_btn, NULL, LV_ALIGN_CENTER, 0, -28);
-	label_btn2 = lv_label_create(btn_more_cfg, label_btn2);
-	s_printf(btn_colored_text, "%s%s", text_color, " More Configs#");
-	lv_label_set_text(label_btn2, btn_colored_text);
-	lv_obj_set_pos(btn_more_cfg, 341, 160);
-	lv_obj_align(label_btn2, NULL, LV_ALIGN_IN_TOP_MID, 0, 174);
-
-	// Quick Launch button.
-	// lv_obj_t *btn_quick_launch = lv_btn_create(parent, NULL);
-	// lv_obj_t *label_quick_launch = lv_label_create(btn_quick_launch, NULL);
-	// lv_label_set_static_text(label_quick_launch, SYMBOL_EDIT" Quick Launch");
-	// lv_obj_set_width(btn_quick_launch, 256);
-	// lv_obj_set_pos(btn_quick_launch, 343, 448);
-	// lv_btn_set_action(btn_quick_launch, LV_BTN_ACTION_CLICK, NULL);
-	// if (hekate_bg)
-	// {
-	// 	lv_btn_set_style(btn_quick_launch, LV_BTN_STYLE_REL, &btn_transp_rel);
-	// 	lv_btn_set_style(btn_quick_launch, LV_BTN_STYLE_PR, &btn_transp_pr);
-	// 	lv_btn_set_style(btn_quick_launch, LV_BTN_STYLE_INA, &btn_transp_ina);
-	// }
-
-	lv_obj_t *btn_nyx_options = lv_btn_create(parent, NULL);
-	_create_text_button(th, NULL, btn_nyx_options, SYMBOL_SETTINGS" Nyx Settings", NULL);
-	//lv_obj_set_width(btn_nyx_options, 256);
-	lv_btn_set_action(btn_nyx_options, LV_BTN_ACTION_CLICK, create_win_nyx_options);
-	lv_obj_align(btn_nyx_options, NULL, LV_ALIGN_IN_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI / 12);
-
-	// Payloads button.
-	lv_obj_t *btn_payloads = lv_btn_create(parent, btn_launch);
-	label_btn = lv_label_create(btn_payloads, label_btn);
-	s_printf(btn_colored_text, "%s%s", text_color, " "SYMBOL_OK"#");
-	lv_label_set_text(label_btn, btn_colored_text);
-	lv_btn_set_action(btn_payloads, LV_BTN_ACTION_CLICK, _create_mbox_payloads);
-	lv_btn_set_layout(btn_payloads, LV_LAYOUT_OFF);
-	lv_obj_align(label_btn, NULL, LV_ALIGN_CENTER, 0, -28);
-	label_btn2 = lv_label_create(btn_payloads, label_btn2);
-	s_printf(btn_colored_text, "%s%s", text_color, " Payloads#");
-	lv_label_set_text(label_btn2, btn_colored_text);
+	lv_obj_t *btn = _create_home_tile(parent, SYMBOL_DOT, "Launch", _create_window_home_launch, 0);
+	lv_obj_set_pos(btn, 50, 160);
+	btn = _create_home_tile(parent, SYMBOL_CLOCK, "More Configs", _create_window_home_launch, 1);
+	lv_obj_set_pos(btn, 341, 160);
+	lv_obj_t *btn_payloads = _create_home_tile(parent, SYMBOL_OK, "Payloads", _create_mbox_payloads, 0);
 	lv_obj_set_pos(btn_payloads, 632, 160);
-	lv_obj_align(label_btn2, NULL, LV_ALIGN_IN_TOP_MID, 0, 174);
 
-	lv_obj_t *line_sep = lv_line_create(parent, NULL);
-	static const lv_point_t line_pp[] = { {0, 0}, {0, LV_DPI * 3} };
-	lv_line_set_points(line_sep, line_pp, 2);
-	lv_line_set_style(line_sep, th->line.decor);
-	lv_obj_align(line_sep, btn_payloads, LV_ALIGN_OUT_RIGHT_MID, 35, 0);
+	lv_obj_t *line_sep = nyx_line_create(parent, 1, LV_DPI * 3);
+	lv_obj_align_to(line_sep, btn_payloads, LV_ALIGN_OUT_RIGHT_MID, 35, 0);
 
 	// emuMMC manage button.
-	lv_obj_t *btn_emummc = lv_btn_create(parent, btn_launch);
-	label_btn = lv_label_create(btn_emummc, label_btn);
-	s_printf(btn_colored_text, "%s%s", text_color, " "SYMBOL_LIST"#");
-	lv_label_set_text(label_btn, btn_colored_text);
-	lv_btn_set_action(btn_emummc, LV_BTN_ACTION_CLICK, create_win_emummc_tools);
-	lv_btn_set_layout(btn_emummc, LV_LAYOUT_OFF);
-	lv_obj_align(label_btn, NULL, LV_ALIGN_CENTER, 0, -28);
-	lv_obj_set_pos(btn_emummc, 959, 160);
-	label_btn2 = lv_label_create(btn_emummc, label_btn2);
-	s_printf(btn_colored_text, "%s%s", text_color, " emuMMC#");
-	lv_label_set_text(label_btn2, btn_colored_text);
-	lv_obj_align(label_btn2, NULL, LV_ALIGN_IN_TOP_MID, 0, 174);
+	btn = _create_home_tile(parent, SYMBOL_LIST, "emuMMC", create_win_emummc_tools, 0);
+	lv_obj_set_pos(btn, 959, 160);
 
-	// Create bottom right power buttons.
-	lv_obj_t *btn_reboot = lv_btn_create(parent, NULL);
-	lv_obj_t *btn_power_off = lv_btn_create(parent, NULL);
-	lv_obj_t *btn_reload = lv_btn_create(parent, NULL);
+	lv_obj_t *bar = nyx_cont_create(parent);
+	lv_obj_set_size(bar, LV_PCT(100), LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_hor(bar, 50, 0);
+	lv_obj_set_style_pad_column(bar, LV_DPI / 6, 0);
+	lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -LV_DPI / 8);
 
-	_create_text_button(th, NULL, btn_power_off, SYMBOL_POWER" Power Off", _create_mbox_poweroff);
-	lv_obj_align(btn_power_off, NULL, LV_ALIGN_IN_BOTTOM_RIGHT, -LV_DPI / 4, -LV_DPI / 12);
+	lv_obj_t *btn_nyx_options = nyx_btn_create(bar, SYMBOL_SETTINGS"  Nyx Settings", create_win_nyx_options);
+	nyx_btn_bg_transp(btn_nyx_options);
 
-	_create_text_button(th, NULL, btn_reboot, SYMBOL_REBOOT" Reboot", _create_mbox_reboot);
-	lv_obj_align(btn_reboot, btn_power_off, LV_ALIGN_OUT_LEFT_MID, 0, 0);
+	lv_obj_set_flex_grow(lv_obj_create(bar), 1);
 
-	_create_text_button(th, NULL, btn_reload, SYMBOL_REFRESH" Reload", _create_mbox_reload);
-	lv_obj_align(btn_reload, btn_reboot, LV_ALIGN_OUT_LEFT_MID, 0, 0);
+	lv_obj_t *btn_reload = nyx_btn_create(bar, SYMBOL_REFRESH"  Reload", _create_mbox_reload);
+	nyx_btn_bg_transp(btn_reload);
+	lv_obj_t *btn_reboot = nyx_btn_create(bar, SYMBOL_REBOOT"  Reboot", _create_mbox_reboot);
+	nyx_btn_bg_transp(btn_reboot);
+
+	lv_obj_t *btn_power_off = nyx_btn_create(bar, SYMBOL_POWER"  Power Off", _create_mbox_poweroff);
+	lv_obj_set_style_margin_left(btn_power_off, LV_DPI / 3, 0);
+	lv_obj_set_style_text_color(btn_power_off, COLOR_DANGER_TEXT, 0);
+	nyx_btn_bg_transp(btn_power_off);
 }
 
-lv_res_t nyx_save_options_action(lv_obj_t *btn)
+lv_result_t nyx_save_options_action(lv_obj_t *btn)
 {
 	static const char * mbox_btn_map[] = {"\251", "\222OK!", "\251", ""};
-	lv_obj_t * mbox = lv_mbox_create(lv_scr_act(), NULL);
-	lv_mbox_set_recolor_text(mbox, true);
 
 	int res = 0;
 
@@ -2357,276 +2846,157 @@ lv_res_t nyx_save_options_action(lv_obj_t *btn)
 		res = create_config_entry();
 
 	if (!res)
-		lv_mbox_set_text(mbox, "#FF8000 hekate Configuration#\n\n#96FF00 The configuration was saved to sd card!#");
+		nyx_toast(SYMBOL_OK" hekate configuration saved");
 	else
-		lv_mbox_set_text(mbox, "#FF8000 hekate Configuration#\n\n#FFDD00 Failed to save the configuration#\n#FFDD00 to sd card!#");
-	lv_mbox_add_btns(mbox, mbox_btn_map, NULL);
-	lv_obj_set_top(mbox, true);
+		nyx_mbox_create("#FF8000 hekate Configuration#\n\n#FFDD00 Failed to save the configuration#\n#FFDD00 to sd card!#",
+			mbox_btn_map, NULL, LV_DPI * 6);
 
 	nyx_options_clear_ini_changes_made();
 
 	sd_unmount();
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static void _create_status_bar(lv_theme_t * th)
+static void _create_status_bar()
 {
-	static lv_obj_t *status_bar_bg;
-	status_bar_bg = lv_cont_create(lv_layer_top(), NULL);
+	lv_obj_t *status_bar_bg = lv_obj_create(lv_layer_top());
+	lv_obj_set_scrollable(status_bar_bg, false);
+	lv_obj_set_clickable(status_bar_bg, false);
 	status_bar.bar_bg = status_bar_bg;
-
-	static lv_style_t status_bar_style;
-	lv_style_copy(&status_bar_style, &lv_style_plain_color);
-	status_bar_style.body.opa = LV_OPA_0;
-	status_bar_style.body.shadow.width = 0;
-
-	lv_obj_set_style(status_bar_bg, &status_bar_style);
-	lv_obj_set_size(status_bar_bg, LV_HOR_RES, LV_DPI * 9 / 14);
-	lv_obj_align(status_bar_bg, NULL, LV_ALIGN_IN_BOTTOM_LEFT, 0, 0);
-
-	// Battery percentages.
-	lv_obj_t *lbl_battery = lv_label_create(status_bar_bg, NULL);
-	lv_label_set_recolor(lbl_battery, true);
-	lv_label_set_text(lbl_battery, " "SYMBOL_DOT" 00.0% "SYMBOL_BATTERY_1" #FFDD00 "SYMBOL_CHARGE"#");
-	lv_obj_align(lbl_battery, NULL, LV_ALIGN_IN_RIGHT_MID, -LV_DPI * 6 / 11, 0);
-	status_bar.battery = lbl_battery;
-
-	// Amperages, voltages.
-	lbl_battery = lv_label_create(status_bar_bg, lbl_battery);
-	lv_obj_set_style(lbl_battery, &hint_small_style_white);
-	lv_label_set_text(lbl_battery, "#96FF00 +0 mA# (0 mV)");
-	lv_obj_align(lbl_battery, status_bar.battery, LV_ALIGN_OUT_LEFT_MID, -LV_DPI / 25, -1);
-	status_bar.battery_more = lbl_battery;
-
-	lv_obj_t *lbl_left = lv_label_create(status_bar_bg, NULL);
-	lv_label_set_text(lbl_left, SYMBOL_CLOCK" ");
-	lv_obj_align(lbl_left, NULL, LV_ALIGN_IN_LEFT_MID, LV_DPI * 6 / 11, 0);
+	lv_obj_set_size(status_bar_bg, LV_HOR_RES, LV_VER_RES - NYX_WIN_HEIGHT);
+	lv_obj_align(status_bar_bg, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+	lv_obj_set_style_pad_hor(status_bar_bg, LV_DPI * 6 / 11, 0);
 
 	// Time, temperature.
-	lv_obj_t *lbl_time_temp = lv_label_create(status_bar_bg, NULL);
-	lv_label_set_text(lbl_time_temp, "00:00 "SYMBOL_DOT" "SYMBOL_TEMPERATURE" 00.0");
-	lv_obj_align(lbl_time_temp, lbl_left, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
-	status_bar.time_temp = lbl_time_temp;
+	lv_obj_t *left = nyx_cont_create(status_bar_bg);
+	lv_obj_set_clickable(left, false);
+	lv_obj_set_flex_flow(left, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(left, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(left, LV_DPI / 5, 0);
+	lv_obj_align(left, LV_ALIGN_LEFT_MID, 0, 0);
 
-	lbl_left = lv_label_create(status_bar_bg, NULL);
-	lv_label_set_text(lbl_left, " "SYMBOL_DOT);
-	lv_obj_align(lbl_left, lbl_time_temp, LV_ALIGN_OUT_RIGHT_MID, 0, -LV_DPI / 14);
-	status_bar.temp_symbol = lbl_left;
+	status_bar.time_temp = nyx_label_create(left, SYMBOL_CLOCK"  00:00   "SYMBOL_TEMPERATURE" 00.0 \xC2\xB0""C");
 
-	lv_obj_t *lbl_degrees = lv_label_create(status_bar_bg, NULL);
-	lv_label_set_text(lbl_degrees, "C");
-	lv_obj_align(lbl_degrees, lbl_left, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 50, LV_DPI / 14);
-	status_bar.temp_degrees = lbl_degrees;
-
-	lv_obj_t *lbl_usb = lv_label_create(status_bar_bg, NULL);
-	lv_obj_set_style(lbl_usb, &hint_small_style_white);
-	lv_label_set_recolor(lbl_usb, true);
-	lv_label_set_static_text(lbl_usb, SYMBOL_DOT" USB: #8C8C8C waiting for PC#");
-	lv_obj_align(lbl_usb, lbl_degrees, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 10, 0);
+	lv_obj_t *lbl_usb = nyx_label_create(left, NULL);
+	lv_obj_add_style(lbl_usb, &nyx_st.hint_white, 0);
+	lv_label_set_text_static(lbl_usb, SYMBOL_DOT" USB: #8C8C8C waiting for PC#");
 	lv_obj_set_hidden(lbl_usb, true);
 	status_bar.usb = lbl_usb;
 
+	// Battery percentages.
+	lv_obj_t *right = nyx_cont_create(status_bar_bg);
+	lv_obj_set_clickable(right, false);
+	lv_obj_set_flex_flow(right, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(right, LV_DPI / 5, 0);
+	lv_obj_align(right, LV_ALIGN_RIGHT_MID, 0, 0);
+
+	status_bar.battery_more = nyx_label_create(right, "#96FF00 +0 mA# (0 mV)");
+	lv_obj_add_style(status_bar.battery_more, &nyx_st.hint_white, 0);
+
+	status_bar.battery = nyx_label_create(right, "00.0% "SYMBOL_BATTERY_1);
+
 	// Middle button.
-	lv_obj_t *btn_mid = lv_btn_create(status_bar_bg, NULL);
-	lv_obj_t *lbl_mid = lv_label_create(btn_mid, NULL);
-	lv_label_set_static_text(lbl_mid, "Save Options");
+	lv_obj_t *btn_mid = lv_button_create(status_bar_bg);
+	lv_obj_t *lbl_mid = lv_label_create(btn_mid);
+	lv_label_set_text_static(lbl_mid, SYMBOL_SAVE"  Save Options");
+	lv_obj_center(lbl_mid);
 	lv_obj_set_size(btn_mid, LV_DPI * 17 / 8, LV_DPI / 2);
-	lv_obj_align(btn_mid, NULL, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_align(btn_mid, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_hidden(btn_mid, true);
+	nyx_obj_set_action(btn_mid, nyx_save_options_action);
 	status_bar.mid = btn_mid;
-	lv_obj_set_opa_scale(btn_mid, LV_OPA_0);
-	lv_obj_set_opa_scale_enable(btn_mid, true);
-	lv_obj_set_click(btn_mid, false);
-	lv_btn_set_action(btn_mid, LV_BTN_ACTION_CLICK, nyx_save_options_action);
 }
 
-static lv_res_t _create_mbox_save_changes_action(lv_obj_t *btns, const char * txt)
+static lv_result_t _create_mbox_save_changes_action(lv_obj_t *mbox, u32 btn_idx)
 {
-	int btn_idx = lv_btnm_get_pressed(btns);
-
-	nyx_mbox_action(btns, txt);
+	nyx_mbox_close(mbox);
 
 	if (!btn_idx)
 		nyx_save_options_action(NULL);
 
-	return LV_RES_INV;
+	return LV_RESULT_INVALID;
 }
 
 void nyx_check_ini_changes()
 {
 	if (nyx_options_get_ini_changes_made())
 	{
-		lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-		lv_obj_set_style(dark_bg, &mbox_darken);
-		lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 		static const char * mbox_btn_map[] = { "\222Save", "\222Cancel", "" };
-		lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-		lv_mbox_set_recolor_text(mbox, true);
-
-		lv_mbox_set_text(mbox,
+		nyx_mbox_create(
 			"#FF8000 Main configuration#\n\n"
 			"You changed the configuration!\n\n"
-			"Do you want to save it?");
-
-		lv_mbox_add_btns(mbox, mbox_btn_map, _create_mbox_save_changes_action);
-		lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_set_top(mbox, true);
+			"Do you want to save it?",
+			mbox_btn_map, _create_mbox_save_changes_action, LV_HOR_RES / 9 * 5);
 
 		nyx_options_clear_ini_changes_made();
 	}
 }
 
-static lv_res_t _tab_load_action(lv_obj_t *tv, uint16_t tab_idx)
+static void _tab_load_action(lv_event_t *e)
 {
-	if (tab_idx == 4) // Options.
-	{
-		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
-		lv_obj_set_click(status_bar.mid, true);
-	}
+	lv_obj_t *tv = lv_event_get_current_target_obj(e);
+
+	if (lv_tabview_get_tab_active(tv) == 4) // Options.
+		lv_obj_set_hidden(status_bar.mid, false);
 	else
-	{
-		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
-		lv_obj_set_click(status_bar.mid, false);
-	}
+		lv_obj_set_hidden(status_bar.mid, true);
 
 	nyx_check_ini_changes();
-
-	return LV_RES_OK;
 }
 
-static void _nyx_set_default_styles(lv_theme_t * th)
+static void _nyx_set_default_styles()
 {
-	lv_style_copy(&mbox_darken, &lv_style_plain);
-	mbox_darken.body.main_color = LV_COLOR_BLACK;
-	mbox_darken.body.grad_color = mbox_darken.body.main_color;
-	mbox_darken.body.opa = LV_OPA_30;
-
-	lv_style_copy(&hint_small_style, th->label.hint);
-	hint_small_style.text.letter_space = 1;
-	hint_small_style.text.font = &interui_20;
-
-	lv_style_copy(&hint_small_style_white, th->label.prim);
-	hint_small_style_white.text.letter_space = 1;
-	hint_small_style_white.text.font = &interui_20;
-
-	lv_style_copy(&monospace_text, &lv_style_plain);
-	monospace_text.body.main_color = COLOR_HOS_BG_DARKER;
-	monospace_text.body.grad_color = COLOR_HOS_BG_DARKER;
-	monospace_text.body.border.color = COLOR_HOS_BG_DARKER;
-	monospace_text.body.border.width = 0;
-	monospace_text.body.opa = LV_OPA_TRANSP;
-	monospace_text.text.color = LV_COLOR_HEX(0xD8D8D8);
-	monospace_text.text.font = &ubuntu_mono;
-	monospace_text.text.letter_space = 0;
-	monospace_text.text.line_space = 0;
-
-	lv_style_copy(&btn_transp_rel, th->btn.rel);
-	btn_transp_rel.body.main_color = LV_COLOR_HEX(0x444444);
-	btn_transp_rel.body.grad_color = btn_transp_rel.body.main_color;
-	btn_transp_rel.body.shadow.color = LV_COLOR_HEX(0x0F0F0F);
-	btn_transp_rel.body.opa = LV_OPA_50;
-
-	lv_style_copy(&btn_transp_pr, th->btn.pr);
-	btn_transp_pr.body.main_color = LV_COLOR_HEX(0x888888);
-	btn_transp_pr.body.grad_color = btn_transp_pr.body.main_color;
-	btn_transp_pr.body.shadow.color = LV_COLOR_HEX(0x0F0F0F);
-	btn_transp_pr.body.opa = LV_OPA_50;
-
-	lv_style_copy(&btn_transp_tgl_rel, th->btn.tgl_rel);
-	btn_transp_tgl_rel.body.main_color = LV_COLOR_HEX(0x444444);
-	btn_transp_tgl_rel.body.grad_color = btn_transp_tgl_rel.body.main_color;
-	btn_transp_tgl_rel.body.shadow.color = LV_COLOR_HEX(0x0F0F0F);
-	btn_transp_tgl_rel.body.opa = LV_OPA_50;
-
-	lv_style_copy(&btn_transp_tgl_pr, th->btn.tgl_pr);
-	btn_transp_tgl_pr.body.main_color = LV_COLOR_HEX(0x888888);
-	btn_transp_tgl_pr.body.grad_color = btn_transp_tgl_pr.body.main_color;
-	btn_transp_tgl_pr.body.shadow.color = LV_COLOR_HEX(0x0F0F0F);
-	btn_transp_tgl_pr.body.opa = LV_OPA_50;
-
-	lv_style_copy(&btn_transp_ina, th->btn.ina);
-	btn_transp_ina.body.main_color = LV_COLOR_HEX(0x292929);
-	btn_transp_ina.body.grad_color = btn_transp_ina.body.main_color;
-	btn_transp_ina.body.border.color = LV_COLOR_HEX(0x444444);
-	btn_transp_ina.body.shadow.color = LV_COLOR_HEX(0x0F0F0F);
-	btn_transp_ina.body.opa = LV_OPA_50;
-
-	lv_style_copy(&ddlist_transp_bg, th->ddlist.bg);
-	ddlist_transp_bg.body.main_color = LV_COLOR_HEX(0x2D2D2D);
-	ddlist_transp_bg.body.grad_color = ddlist_transp_bg.body.main_color;
-	ddlist_transp_bg.body.opa = 180; // 70.6%.
-
-	lv_style_copy(&ddlist_transp_sel, th->ddlist.sel);
-	ddlist_transp_sel.body.main_color = LV_COLOR_HEX(0x4D4D4D);
-	ddlist_transp_sel.body.grad_color = ddlist_transp_sel.body.main_color;
-	ddlist_transp_sel.body.opa = 180; // 70.6%.
-
-	lv_style_copy(&tabview_btn_pr, th->tabview.btn.pr);
-	tabview_btn_pr.body.main_color = LV_COLOR_HEX(0xFFFFFF);
-	tabview_btn_pr.body.grad_color = tabview_btn_pr.body.main_color;
-	tabview_btn_pr.body.opa = 35; // 13.7%.
-
-	lv_style_copy(&tabview_btn_tgl_pr, th->tabview.btn.tgl_pr);
-	tabview_btn_tgl_pr.body.main_color = LV_COLOR_HEX(0xFFFFFF);
-	tabview_btn_tgl_pr.body.grad_color = tabview_btn_tgl_pr.body.main_color;
-	tabview_btn_tgl_pr.body.opa = 35; // 13.7%.
-
 	lv_color_t tmp_color = COLOR_HOS_TURQUOISE_EX(n_cfg.theme_color);
 	text_color = malloc(32);
-	s_printf(text_color, "#%06X", (u32)(tmp_color.full & 0xFFFFFF));
+	s_printf(text_color, "#%06X", lv_color_to_u32(tmp_color) & 0xFFFFFF);
 }
 
-lv_task_t *task_bpmp_clock;
+lv_timer_t *task_bpmp_clock;
 void first_time_bpmp_clock(void *param)
 {
 	// Remove task.
-	lv_task_del(task_bpmp_clock);
+	nyx_task_del(task_bpmp_clock);
+	task_bpmp_clock = NULL;
 
 	// Max clock seems fine. Save it.
 	n_cfg.bpmp_clock = 1;
 	create_nyx_config_entry(false);
 }
 
-static void _nyx_main_menu(lv_theme_t * th)
+static void _minerva_periodic(void *param)
 {
-	static lv_style_t no_padding;
-	lv_style_copy(&no_padding, &lv_style_transp);
-	no_padding.body.padding.hor = 0;
+	minerva_periodic_training();
+}
 
+static void _jc_init_hw(void *param)
+{
+	jc_init_hw();
+}
+
+static void _nyx_main_menu()
+{
 	// Initialize global styles.
-	_nyx_set_default_styles(th);
+	_nyx_set_default_styles();
 
-	// Create screen container.
-	lv_obj_t *scr = lv_cont_create(NULL, NULL);
-	lv_scr_load(scr);
-	lv_cont_set_style(scr, th->bg);
+	// Create screen.
+	lv_obj_t *scr = lv_obj_create(NULL);
+	lv_obj_set_scrollable(scr, false);
+	lv_screen_load(scr);
 
-	// Create base background and add a custom one if exists.
-	lv_obj_t *cnr = lv_cont_create(scr, NULL);
-	static lv_style_t base_bg_style;
-	lv_style_copy(&base_bg_style, &lv_style_plain_color);
-	base_bg_style.body.main_color = th->bg->body.main_color;
-	base_bg_style.body.grad_color = base_bg_style.body.main_color;
-	lv_cont_set_style(cnr, &base_bg_style);
-	lv_obj_set_size(cnr, LV_HOR_RES, LV_VER_RES);
-
+	// Add a custom background if exists.
 	if (hekate_bg)
 	{
-		lv_obj_t *img = lv_img_create(cnr, NULL);
-		lv_img_set_src(img, hekate_bg);
+		lv_obj_t *img = lv_image_create(scr);
+		lv_image_set_src(img, hekate_bg);
 	}
 
 	// Add tabview page to screen.
-	lv_obj_t *tv = lv_tabview_create(scr, NULL);
-	if (hekate_bg)
-	{
-		lv_tabview_set_style(tv, LV_TABVIEW_STYLE_BTN_PR, &tabview_btn_pr);
-		lv_tabview_set_style(tv, LV_TABVIEW_STYLE_BTN_TGL_PR, &tabview_btn_tgl_pr);
-	}
-	lv_tabview_set_sliding(tv, false);
-	lv_obj_set_size(tv, LV_HOR_RES, LV_VER_RES);
+	lv_obj_t *tv = lv_tabview_create(scr);
+	lv_tabview_set_tab_bar_size(tv, NYX_HEADER_HEIGHT);
+	lv_obj_set_size(tv, LV_HOR_RES, NYX_WIN_HEIGHT);
+	lv_obj_set_scrollable(lv_tabview_get_content(tv), false);
 
 	// Add all tabs content.
 	char version[32];
@@ -2639,87 +3009,66 @@ static void _nyx_main_menu(lv_theme_t * th)
 	lv_obj_t *tab_home = lv_tabview_add_tab(tv, SYMBOL_HOME" Home");
 
 	lv_obj_t *tab_tools = lv_tabview_add_tab(tv, SYMBOL_TOOLS" Tools");
-	lv_page_set_style(tab_tools, LV_PAGE_STYLE_BG, &no_padding);
-	lv_page_set_style(tab_tools, LV_PAGE_STYLE_SCRL, &no_padding);
 
 	lv_obj_t *tab_info = lv_tabview_add_tab(tv, SYMBOL_INFO" Console Info");
-	lv_page_set_style(tab_info, LV_PAGE_STYLE_BG, &no_padding);
-	lv_page_set_style(tab_info, LV_PAGE_STYLE_SCRL, &no_padding);
 
 	lv_obj_t *tab_options = lv_tabview_add_tab(tv, SYMBOL_SETTINGS" Options");
 
-	_create_tab_about(th, tab_about);
-	_create_tab_home(th, tab_home);
-	create_tab_tools(th, tab_tools);
-	create_tab_info(th, tab_info);
-	create_tab_options(th, tab_options);
+	_create_tab_about(tab_about);
+	_create_tab_home(tab_home);
+	create_tab_tools(tab_tools);
+	create_tab_info(tab_info);
+	create_tab_options(tab_options);
 
-	lv_tabview_set_tab_act(tv, 1, false);
+	lv_tabview_set_active(tv, 1, LV_ANIM_OFF);
 
 	// Create status bar.
-	_create_status_bar(th);
+	_create_status_bar();
 
 	// Create tasks.
-	system_tasks.task.dram_periodic_comp = lv_task_create(minerva_periodic_training, EMC_PERIODIC_TRAIN_MS, LV_TASK_PRIO_HIGHEST, NULL);
-	lv_task_ready(system_tasks.task.dram_periodic_comp);
+	system_tasks.task.dram_periodic_comp = nyx_task_create(_minerva_periodic, EMC_PERIODIC_TRAIN_MS, NULL);
+	lv_timer_ready(system_tasks.task.dram_periodic_comp);
 
-	system_tasks.task.status_bar = lv_task_create(_update_status_bar, 5000, LV_TASK_PRIO_LOW, NULL);
-	lv_task_ready(system_tasks.task.status_bar);
+	system_tasks.task.status_bar = nyx_task_create(_update_status_bar, 5000, NULL);
+	lv_timer_ready(system_tasks.task.status_bar);
 
-	lv_task_create(_check_sd_card_removed, 2000, LV_TASK_PRIO_LOWEST, NULL);
+	nyx_task_create(_check_sd_card_removed, 2000, NULL);
 
-	task_emmc_errors = lv_task_create(_nyx_emmc_issues_warning, 2000, LV_TASK_PRIO_LOWEST, NULL);
-	lv_task_ready(task_emmc_errors);
+	task_emmc_errors = nyx_task_create(_nyx_emmc_issues_warning, 2000, NULL);
+	lv_timer_ready(task_emmc_errors);
 
 	// Create top level global line separators.
-	lv_obj_t *line = lv_cont_create(lv_layer_top(), NULL);
+	lv_obj_t *line = nyx_line_create(lv_layer_top(), LV_HOR_RES - LV_DPI * 3 / 5, 1);
+	lv_obj_set_style_bg_color(line, lv_color_hex(0xDDDDDD), 0);
+	lv_obj_set_pos(line, LV_DPI * 3 / 10, NYX_HEADER_HEIGHT - 1);
 
-	static lv_style_t line_style;
-	lv_style_copy(&line_style, &lv_style_plain_color);
-
-	line_style.body.main_color = LV_COLOR_HEX(0xDDDDDD); // 0x505050
-	line_style.body.grad_color = line_style.body.main_color;
-	line_style.body.shadow.width = 0;
-
-	lv_cont_set_style(line, &line_style);
-	lv_obj_set_size(line, LV_HOR_RES - LV_DPI * 3 / 5, 1);
-	lv_obj_set_pos(line, LV_DPI * 3 / 10, 63);
-
-	lv_obj_set_top(line, true);
-
-	line = lv_cont_create(lv_layer_top(), line);
-	lv_obj_set_pos(line, LV_DPI * 3 / 10, 656);
-	lv_obj_set_top(line, true);
+	line = nyx_line_create(lv_layer_top(), LV_HOR_RES - LV_DPI * 3 / 5, 1);
+	lv_obj_set_style_bg_color(line, lv_color_hex(0xDDDDDD), 0);
+	lv_obj_set_pos(line, LV_DPI * 3 / 10, NYX_WIN_HEIGHT);
 
 	// Check for unsaved options when leaving the tab.
-	lv_tabview_set_tab_load_action(tv, _tab_load_action);
+	lv_obj_add_event_cb(tv, _tab_load_action, LV_EVENT_VALUE_CHANGED, NULL);
 
 	main_tv = tv;
-	scr_base_children = lv_obj_count_children(scr);
+	scr_base_children = lv_obj_get_child_count(scr);
 
-#ifdef __aarch64__
 	arch_idle_init();
-#endif
 	nyx_usb_ctrl_start();
 
 	// Check if Nyx was launched with a function set.
 	if (nyx_str->cfg & NYX_CFG_UMS)
 	{
 		nyx_str->cfg &= ~(NYX_CFG_UMS);
-		lv_task_t *task_run_ums = lv_task_create(nyx_run_ums, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, (void *)&nyx_str->cfg);
-		lv_task_once(task_run_ums);
+		nyx_task_once(nyx_run_ums, (void *)&nyx_str->cfg);
 	}
 	else if (n_cfg.home_screen)
 		_create_window_home_launch(NULL);
 
 	if (!n_cfg.timeoffset)
-	{
-		lv_task_t *task_run_clock = lv_task_create(first_time_clock_edit, LV_TASK_ONESHOT, LV_TASK_PRIO_MID, NULL);
-		lv_task_once(task_run_clock);
-	}
+		nyx_task_once(first_time_clock_edit, NULL);
 
 	if (!n_cfg.bpmp_clock)
-		task_bpmp_clock = lv_task_create(first_time_bpmp_clock, 10000, LV_TASK_PRIO_LOWEST, NULL);
+		task_bpmp_clock = nyx_task_create(first_time_bpmp_clock, 10000, NULL);
 }
 
 void nyx_load_and_run()
@@ -2727,65 +3076,74 @@ void nyx_load_and_run()
 	memset(&system_tasks, 0, sizeof(system_maintenance_tasks_t));
 
 	lv_init();
+	lv_tick_set_cb(get_tmr_ms);
 	gfx_con.fillbg = 1;
 
-	// Initialize framebuffer drawing functions.
-	lv_disp_drv_t disp_drv;
-	lv_disp_drv_init(&disp_drv);
-	disp_drv.disp_flush = _disp_fb_flush;
-	usb_hekate_set_screen((void *)NYX_FB2_ADDRESS);
-	lv_disp_drv_register(&disp_drv);
-	lv_refr_set_monitor_cb(_disp_frame_done);
+	nyx_disp = lv_display_create(1280, 720);
+	lv_display_set_color_format(nyx_disp, LV_COLOR_FORMAT_XRGB8888);
+	lv_display_set_buffers(nyx_disp, (void *)NYX_FB2_ADDRESS, (void *)NYX_LV_VDB_ADR, NYX_FB_SZ, LV_DISPLAY_RENDER_MODE_DIRECT);
+	lv_display_set_flush_cb(nyx_disp, _disp_flush);
+	usb_hekate_set_screen(fb_front);
+
+	jc_reserve_right_rail(n_cfg.uart_ctrl);
 
 	// Initialize Joy-Con.
 	if (!n_cfg.jc_disable)
 	{
-		lv_task_t *task_jc_init_hw = lv_task_create(jc_init_hw, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
-		lv_task_once(task_jc_init_hw);
+		nyx_task_once(_jc_init_hw, NULL);
 
 		nyx_bt_init();
 	}
 
 	nyx_dock_init();
 
-	lv_indev_drv_t indev_drv_jc;
-	lv_indev_drv_init(&indev_drv_jc);
-	indev_drv_jc.type = LV_INDEV_TYPE_POINTER;
-	indev_drv_jc.read = _jc_virt_mouse_read;
 	memset(&jc_drv_ctx, 0, sizeof(jc_lv_driver_t));
-	jc_drv_ctx.indev_jc = lv_indev_drv_register(&indev_drv_jc);
+	jc_drv_ctx.indev_jc = lv_indev_create();
+	lv_indev_set_type(jc_drv_ctx.indev_jc, LV_INDEV_TYPE_POINTER);
+	lv_indev_set_read_cb(jc_drv_ctx.indev_jc, _jc_virt_mouse_read);
+	lv_indev_set_long_press_time(jc_drv_ctx.indev_jc, 5000);
+
+	nav_group = lv_group_create();
+	lv_group_set_focus_cb(nav_group, _nav_focus_cb);
+	lv_indev_t *indev_nav = lv_indev_create();
+	lv_indev_set_type(indev_nav, LV_INDEV_TYPE_KEYPAD);
+	lv_indev_set_read_cb(indev_nav, _jc_nav_read);
+	lv_indev_set_group(indev_nav, nav_group);
 	close_btn = NULL;
 
 	// Initialize touch.
 	touch_enabled = !touch_power_on();
-	lv_indev_drv_t indev_drv_touch;
-	lv_indev_drv_init(&indev_drv_touch);
-	indev_drv_touch.type = LV_INDEV_TYPE_POINTER;
-	indev_drv_touch.read = _fts_touch_read;
-	jc_drv_ctx.indev_touch = lv_indev_drv_register(&indev_drv_touch);
+	jc_drv_ctx.indev_touch = lv_indev_create();
+	lv_indev_set_type(jc_drv_ctx.indev_touch, LV_INDEV_TYPE_POINTER);
+	lv_indev_set_read_cb(jc_drv_ctx.indev_touch, _fts_touch_read);
+	lv_indev_set_long_press_time(jc_drv_ctx.indev_touch, 5000);
 	touchpad.touch = false;
 
 	// Initialize temperature sensor.
 	tmp451_init();
 
 	// Set hekate theme based on chosen hue.
-	lv_theme_t *th = lv_theme_hekate_init(n_cfg.theme_bg, n_cfg.theme_color, NULL);
-	lv_theme_set_current(th);
+	lv_display_set_theme(nyx_disp, nyx_theme_init(nyx_disp, n_cfg.theme_bg, n_cfg.theme_color));
+
+	lv_obj_t *layers[] = { lv_layer_top(), lv_layer_sys() };
+	for (u32 i = 0; i < ARRAY_SIZE(layers); i++)
+	{
+		lv_obj_set_style_text_color(layers[i], nyx_pal.text, 0);
+		lv_obj_set_style_text_font(layers[i], &nyx_font_20, 0);
+	}
 
 	// Create main menu
-	_nyx_main_menu(th);
+	_nyx_main_menu();
 
-	jc_drv_ctx.cursor = lv_img_create(lv_scr_act(), NULL);
-	lv_img_set_src(jc_drv_ctx.cursor, &touch_cursor);
-	lv_obj_set_opa_scale(jc_drv_ctx.cursor, LV_OPA_TRANSP);
-	lv_obj_set_opa_scale_enable(jc_drv_ctx.cursor, true);
+	jc_drv_ctx.cursor = lv_image_create(lv_layer_sys());
+	lv_image_set_src(jc_drv_ctx.cursor, &touch_cursor);
+	lv_obj_set_hidden(jc_drv_ctx.cursor, true);
+	lv_indev_set_cursor(jc_drv_ctx.indev_jc, jc_drv_ctx.cursor);
+	jc_drv_ctx.cursor_hidden = true;
 
 	// Check if sd card issues.
 	if (sd_get_mode() == SD_1BIT_HS25)
-	{
-		lv_task_t *task_run_sd_errors = lv_task_create(_nyx_sd_card_issues_warning, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
-		lv_task_once(task_run_sd_errors);
-	}
+		nyx_task_once(_nyx_sd_card_issues_warning, NULL);
 
 	// Gui loop.
 	if (h_cfg.t210b01)
@@ -2793,15 +3151,10 @@ void nyx_load_and_run()
 		// Minerva not supported on T210B01 yet. Slight power saving via spinlock.
 		while (true)
 		{
-#ifdef __aarch64__
 			arch_cpu_boost(true);
-			lv_task_handler();
+			lv_timer_handler();
 			arch_cpu_boost(false);
 			usleep(1000);
-#else
-			lv_task_handler();
-			usleep(400);
-#endif
 		}
 	}
 	else
@@ -2811,31 +3164,19 @@ void nyx_load_and_run()
 		{
 			minerva_change_freq(FREQ_1600);  // Takes 295 us.
 
-#ifdef __aarch64__
 			arch_cpu_boost(true);
-			lv_task_handler();
+			lv_timer_handler();
 			arch_cpu_boost(false);
-#else
-			lv_task_handler();
-#endif
 
 			minerva_change_freq(FREQ_800);   // Takes 80 us.
-#ifdef __aarch64__
 			usleep(1000);
-#else
-			usleep(125); // Min 20us.
-#endif
 		}
 	}
 }
 
 void nyx_chainload(void *entry)
 {
-#ifdef __aarch64__
 	nyx64_jump((u32)(uptr)entry);
-#else
-	((void (*)())entry)();
-#endif
 }
 
 void nyx_reboot(bool ofw)
@@ -2860,7 +3201,68 @@ void nyx_status_bar_usb(u32 state)
 	if (!status_bar.usb)
 		return;
 
-	lv_label_set_static_text(status_bar.usb, state == 2 ? SYMBOL_DOT" USB: #96FF00 PC connected#" : SYMBOL_DOT" USB: #8C8C8C waiting for PC#");
-	lv_obj_realign(status_bar.usb);
-	lv_obj_set_hidden(status_bar.usb, !state);
+	lv_label_set_text_static(status_bar.usb, state == 2 ? SYMBOL_DOT" USB: #96FF00 PC connected#" : SYMBOL_DOT" USB: #8C8C8C waiting for PC#");
+	if (state)
+		lv_obj_set_hidden(status_bar.usb, false);
+	else
+		lv_obj_set_hidden(status_bar.usb, true);
+}
+
+lv_color_t nyx_recolor_remap(lv_color_t color)
+{
+	if (n_cfg.theme_color && color.red == 0xC7 && color.green == 0xEA && color.blue == 0x46)
+		return nyx_pal.accent;
+
+	return color;
+}
+
+static lv_obj_t *op_cancel_btn;
+
+static lv_result_t _op_cancel_action(lv_obj_t *btn)
+{
+	return LV_RESULT_OK;
+}
+
+lv_obj_t *nyx_op_cancel_create(lv_obj_t *win)
+{
+	op_cancel_btn = nyx_win_add_btn_left(win, SYMBOL_CLOSE" Cancel (B)", _op_cancel_action);
+	lv_obj_set_style_bg_color(op_cancel_btn, COLOR_DANGER, 0);
+	lv_obj_set_style_text_color(op_cancel_btn, lv_color_white(), 0);
+
+	return op_cancel_btn;
+}
+
+void nyx_op_cancel_end()
+{
+	if (op_cancel_btn)
+		lv_obj_delete(op_cancel_btn);
+	op_cancel_btn = NULL;
+}
+
+static bool _obj_hit(lv_obj_t *obj, s32 x, s32 y)
+{
+	lv_area_t area;
+	lv_obj_get_coords(obj, &area);
+
+	return x >= area.x1 && x <= area.x2 && y >= area.y1 && y <= area.y2;
+}
+
+bool nyx_op_cancel_check()
+{
+	if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+		return true;
+
+	if (!op_cancel_btn)
+		return false;
+
+	jc_gamepad_rpt_t *jc_pad = joycon_poll();
+	if ((jc_pad && jc_pad->b) || (usb_hekate_get_pad() & BIT(2)))
+		return true;
+
+	touch_event_t event;
+	if (touch_enabled && !touch_poll(&event) && event.touch && _obj_hit(op_cancel_btn, event.x, event.y))
+		return true;
+
+	u32 x, y;
+	return usb_hekate_get_touch(&x, &y) > 0 && _obj_hit(op_cancel_btn, x, y);
 }

@@ -14,6 +14,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <string.h>
+
 #include <bdk.h>
 #include <bt/bt.h>
 
@@ -31,7 +33,7 @@ static bt_pairing_t bt_pairing;
 static bool bt_pairing_dirty;
 static bool bt_start_failed;
 static u8   bt_rail_sides;
-static lv_task_t *bt_poll_task;
+static lv_timer_t *bt_poll_task;
 
 // Mount the SD card unless it is already mounted.
 static bool _bt_sd_begin(bool *mounted_here)
@@ -79,7 +81,7 @@ static void _bt_try_start()
 	}
 
 	if (!bt_poll_task)
-		bt_poll_task = lv_task_create(_bt_poll, 2, LV_TASK_PRIO_MID, NULL);
+		bt_poll_task = nyx_task_create(_bt_poll, 2, NULL);
 }
 
 static void _bt_stop()
@@ -88,7 +90,7 @@ static void _bt_stop()
 
 	if (bt_poll_task)
 	{
-		lv_task_del(bt_poll_task);
+		nyx_task_del(bt_poll_task);
 		bt_poll_task = NULL;
 	}
 }
@@ -339,7 +341,7 @@ void nyx_bt_init()
 
 	_bt_try_start();
 
-	lv_task_create(_bt_maintenance, 250, LV_TASK_PRIO_LOWEST, NULL);
+	nyx_task_create(_bt_maintenance, 250, NULL);
 }
 
 void nyx_bt_set_enabled(bool enable)

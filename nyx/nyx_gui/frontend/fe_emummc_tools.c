@@ -160,8 +160,8 @@ static int _dump_emummc_file_part(emmc_tool_gui_t *gui, char *sd_path, sdmmc_sto
 	lv_label_ins_text(gui->label_info, LV_LABEL_POS_LAST, gui->txt_buf);
 	manual_system_maintenance(true);
 
-	lv_bar_set_value(gui->bar, 0);
-	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 0%");
+	lv_bar_set_value(gui->bar, 0, LV_ANIM_OFF);
+	lv_label_set_text(gui->label_pct, "0%");
 	manual_system_maintenance(true);
 
 	// Check if the USER partition or the RAW eMMC fits the sd card free space.
@@ -217,8 +217,8 @@ static int _dump_emummc_file_part(emmc_tool_gui_t *gui, char *sd_path, sdmmc_sto
 	u32 num = 0;
 	u32 pct = 0;
 
-	lv_obj_set_opa_scale(gui->bar, LV_OPA_COVER);
-	lv_obj_set_opa_scale(gui->label_pct, LV_OPA_COVER);
+	lv_obj_set_style_opa(gui->bar, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(gui->label_pct, LV_OPA_COVER, 0);
 	while (totalSectors > 0)
 	{
 		if (numSplitParts != 0 && bytesWritten >= multipartSplitSize)
@@ -253,7 +253,7 @@ static int _dump_emummc_file_part(emmc_tool_gui_t *gui, char *sd_path, sdmmc_sto
 		}
 
 		// Check for cancellation combo.
-		if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+		if (nyx_op_cancel_check())
 		{
 			s_printf(gui->txt_buf, "\n#FFDD00 The emuMMC was cancelled!#\n");
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
@@ -322,8 +322,8 @@ static int _dump_emummc_file_part(emmc_tool_gui_t *gui, char *sd_path, sdmmc_sto
 		pct = (u64)(lba_curr - part->lba_start) * 100u / (u64)(part->lba_end - part->lba_start);
 		if (pct != prevPct)
 		{
-			lv_bar_set_value(gui->bar, pct);
-			s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
+			lv_bar_set_value(gui->bar, pct, LV_ANIM_OFF);
+			s_printf(gui->txt_buf, "%d%%", pct);
 			lv_label_set_text(gui->label_pct, gui->txt_buf);
 			manual_system_maintenance(true);
 
@@ -343,8 +343,8 @@ static int _dump_emummc_file_part(emmc_tool_gui_t *gui, char *sd_path, sdmmc_sto
 
 		manual_system_maintenance(false);
 	}
-	lv_bar_set_value(gui->bar, 100);
-	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 100%");
+	lv_bar_set_value(gui->bar, 100, LV_ANIM_OFF);
+	lv_label_set_text(gui->label_pct, "100%");
 	manual_system_maintenance(true);
 
 	// Operation ended successfully.
@@ -518,8 +518,8 @@ static int _dump_emummc_raw_part(emmc_tool_gui_t *gui, int active_part, int part
 	lv_label_ins_text(gui->label_info, LV_LABEL_POS_LAST, gui->txt_buf);
 	manual_system_maintenance(true);
 
-	lv_bar_set_value(gui->bar, 0);
-	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 0%");
+	lv_bar_set_value(gui->bar, 0, LV_ANIM_OFF);
+	lv_label_set_text(gui->label_pct, "0%");
 	manual_system_maintenance(true);
 
 	s_printf(gui->txt_buf, "#96FF00 Base folder:#\n%s\n#96FF00 Partition offset:# #FF8000 0x%08X#",
@@ -527,8 +527,8 @@ static int _dump_emummc_raw_part(emmc_tool_gui_t *gui, int active_part, int part
 	lv_label_ins_text(gui->label_info, LV_LABEL_POS_LAST, gui->txt_buf);
 	manual_system_maintenance(true);
 
-	lv_obj_set_opa_scale(gui->bar, LV_OPA_COVER);
-	lv_obj_set_opa_scale(gui->label_pct, LV_OPA_COVER);
+	lv_obj_set_style_opa(gui->bar, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(gui->label_pct, LV_OPA_COVER, 0);
 
 	u32 user_offset = 0;
 
@@ -556,7 +556,7 @@ static int _dump_emummc_raw_part(emmc_tool_gui_t *gui, int active_part, int part
 	while (totalSectors > 0)
 	{
 		// Check for cancellation combo.
-		if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+		if (nyx_op_cancel_check())
 		{
 			s_printf(gui->txt_buf, "\n#FFDD00 emuMMC creation was cancelled!#\n");
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
@@ -632,8 +632,8 @@ static int _dump_emummc_raw_part(emmc_tool_gui_t *gui, int active_part, int part
 		pct = (u64)(lba_curr - part->lba_start) * 100u / (u64)(part->lba_end - part->lba_start);
 		if (pct != prevPct)
 		{
-			lv_bar_set_value(gui->bar, pct);
-			s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
+			lv_bar_set_value(gui->bar, pct, LV_ANIM_OFF);
+			s_printf(gui->txt_buf, "%d%%", pct);
 			lv_label_set_text(gui->label_pct, gui->txt_buf);
 			manual_system_maintenance(true);
 
@@ -643,8 +643,8 @@ static int _dump_emummc_raw_part(emmc_tool_gui_t *gui, int active_part, int part
 		lba_curr += num;
 		totalSectors -= num;
 	}
-	lv_bar_set_value(gui->bar, 100);
-	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 100%");
+	lv_bar_set_value(gui->bar, 100, LV_ANIM_OFF);
+	lv_label_set_text(gui->label_pct, "100%");
 	manual_system_maintenance(true);
 
 	// Set partition type to emuMMC (0xE0).
@@ -792,28 +792,16 @@ error:
 		// Clear EKS keys.
 		hos_eks_clear(HOS_MKEY_VER_MAX);
 
-		lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-		lv_obj_set_style(dark_bg, &mbox_darken);
-		lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 		static const char * mbox_btn_map[] = { "\251", "\222Close", "\251", "" };
-		lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-		lv_mbox_set_recolor_text(mbox, true);
-		lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
+		lv_obj_t * mbox = nyx_mbox_create("#C7EA46 BIS Keys Generation#", NULL, NULL, LV_HOR_RES / 9 * 5);
 
-		lv_mbox_set_text(mbox, "#C7EA46 BIS Keys Generation#");
-
-		lv_obj_t * lb_desc = lv_label_create(mbox, NULL);
-		lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-		lv_label_set_recolor(lb_desc, true);
-		lv_label_set_style(lb_desc, &monospace_text);
+		lv_obj_t * lb_desc = nyx_label_create(nyx_mbox_get_content(mbox), NULL);
+		lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_MODE_WRAP);
+		lv_obj_add_style(lb_desc, &nyx_st.mono, 0);
 		lv_obj_set_width(lb_desc, LV_HOR_RES / 9 * 4);
 
 		lv_label_set_text(lb_desc, "#FFDD00 BIS keys validation failed!#\n");
-		lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
-
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_set_top(mbox, true);
+		nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 
 		free(cal0_buff);
 		return 0;

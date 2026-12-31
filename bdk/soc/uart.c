@@ -219,3 +219,10 @@ void uart_printf(const char *fmt, ...)
 	uart_send(DEBUG_UART_PORT, (u8 *)text, strlen(text));
 }
 #endif
+
+bool uart_rx_ready(u32 idx)
+{
+	uart_t *uart = (uart_t *)(UART_BASE + (u32)_uart_base_offsets[idx]);
+
+	return uart->UART_LSR & UART_LSR_RDR;
+}

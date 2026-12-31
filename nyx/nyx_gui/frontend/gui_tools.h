@@ -21,10 +21,10 @@
 
 extern lv_obj_t *ums_mbox;
 
-void create_tab_tools(lv_theme_t *th, lv_obj_t *parent);
+void create_tab_tools(lv_obj_t *parent);
 void nyx_run_ums(void *param);
 bool get_set_autorcm_status(bool change);
-lv_res_t action_ums_sd(lv_obj_t *btn);
+lv_result_t action_ums_sd(lv_obj_t *btn);
 void nyx_usb_ctrl_start();
 void nyx_usb_ctrl_stop();
 

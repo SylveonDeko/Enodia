@@ -32,19 +32,13 @@
 #include "frontend/gui.h"
 #include "frontend/gui_tools.h"
 #include <soc/nyx64.h>
-#ifdef __aarch64__
 #include <arch64.h>
-#endif
 
 nyx_config n_cfg;
 hekate_config h_cfg;
 
 const volatile ipl_ver_meta_t __attribute__((section ("._ipl_version"))) ipl_ver = {
-#ifdef __aarch64__
 	.magic = NYX64_MAGIC,
-#else
-	.magic = NYX_MAGIC,
-#endif
 	.version = (NYX_VER_MJ + '0') | ((NYX_VER_MN + '0') << 8) | ((NYX_VER_HF + '0') << 16) | ((NYX_VER_RL) << 24),
 };
 
@@ -119,10 +113,8 @@ static void _reloc_append(u32 payload_dst, u32 payload_src, u32 payload_size)
 	relocator->ep    = payload_dst;
 }
 
-lv_res_t launch_payload(lv_obj_t *list)
+void launch_payload_file(const char *filename)
 {
-	const char *filename = lv_list_get_btn_text(list);
-
 	if (!filename || !filename[0])
 		goto out;
 
@@ -168,8 +160,13 @@ lv_res_t launch_payload(lv_obj_t *list)
 
 out:
 	sd_unmount();
+}
 
-	return LV_RES_OK;
+lv_result_t launch_payload(lv_obj_t *btn)
+{
+	launch_payload_file(nyx_list_get_btn_text(btn));
+
+	return LV_RESULT_OK;
 }
 
 static void _load_saved_configuration()
@@ -263,6 +260,8 @@ skip_main_cfg_parse:
 					n_cfg.verification   = atoi(kv->val);
 				else if (!strcmp("umsemmcrw",    kv->key))
 					n_cfg.ums_emmc_rw    = atoi(kv->val) == 1;
+				else if (!strcmp("uartctrl",     kv->key))
+					n_cfg.uart_ctrl      = atoi(kv->val) == 1;
 				else if (!strcmp("jcdisable",    kv->key))
 					n_cfg.jc_disable     = atoi(kv->val) == 1;
 				else if (!strcmp("jcforceright", kv->key))
@@ -511,11 +510,7 @@ void nyx_init_load_res()
 void ipl_main()
 {
 	// Set heap address.
-#ifdef __aarch64__
 	heap_init((void *)NYX64_HEAP_START);
-#else
-	heap_init((void *)IPL_HEAP_START);
-#endif
 
 	b_cfg = (boot_cfg_t *)(nyx_str->hekate + 0x94);
 

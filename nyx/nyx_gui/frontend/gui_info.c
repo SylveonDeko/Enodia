@@ -17,6 +17,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <string.h>
+
 #include <bdk.h>
 
 #include "gui.h"
@@ -35,45 +37,85 @@ static const char base36[37] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 extern volatile nyx_storage_t *nyx_str;
 
-extern lv_res_t launch_payload(lv_obj_t *list);
+extern void launch_payload_file(const char *filename);
 extern char *emmcsn_path_impl(char *path, char *sub_dir, char *filename, sdmmc_storage_t *storage);
 
-static lv_res_t _create_window_dump_done(int error, char *dump_filenames)
+static lv_obj_t *_info_col(lv_obj_t *parent, int32_t width, bool mono)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
+	lv_obj_t *label = nyx_label_create(parent, NULL);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_width(label, width);
+	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+	if (mono)
+		lv_obj_add_style(label, &nyx_st.mono, 0);
 
+	return label;
+}
+
+static lv_obj_t *_info_mbox_row(lv_obj_t *mbox)
+{
+	lv_obj_t *row = nyx_cont_create(nyx_mbox_get_content(mbox));
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+
+	return row;
+}
+
+static void _info_win_flex(lv_obj_t *win)
+{
+	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_style_pad_row(win, LV_DPI / 8, 0);
+	lv_obj_set_style_pad_column(win, LV_DPI / 8, 0);
+}
+
+//! Moves a column, and an optional second one, into a card. The first takes first_pct of its width.
+static lv_obj_t *_info_card(lv_obj_t *first, lv_obj_t *second, int32_t first_pct, int32_t width)
+{
+	lv_obj_t *parent = lv_obj_get_parent(first);
+	lv_obj_t *card = nyx_cont_create(parent);
+	lv_obj_add_style(card, &nyx_st.card, 0);
+	lv_obj_set_style_bg_color(card, nyx_pal.bg_dark, 0);
+	lv_obj_set_style_pad_column(card, 0, 0);
+	lv_obj_set_width(card, width);
+	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+	lv_obj_move_to_index(card, lv_obj_get_index(first));
+
+	lv_obj_set_parent(first, card);
+	lv_obj_set_width(first, LV_PCT(first_pct));
+
+	if (second)
+	{
+		lv_obj_set_parent(second, card);
+		lv_obj_set_width(second, LV_PCT(100 - first_pct));
+	}
+
+	return card;
+}
+
+static lv_result_t _create_window_dump_done(int error, char *dump_filenames)
+{
 	static const char * mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
 
 	char *txt_buf = malloc(SZ_4K);
 
 	if (error)
+	{
 		s_printf(txt_buf, "#FFDD00 Failed to dump to# %s#FFDD00 !#\nError: %d", dump_filenames, error);
+		nyx_mbox_create(txt_buf, mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
+	}
 	else
 	{
 		char *sn = emmcsn_path_impl(NULL, NULL, NULL, NULL);
-		s_printf(txt_buf, "Dumping to SD card finished!\nFiles: #C7EA46 backup/%s/dumps/#\n%s", sn, dump_filenames);
+		s_printf(txt_buf, SYMBOL_OK" Dumped to #C7EA46 backup/%s/dumps/#\n%s", sn, dump_filenames);
+		nyx_toast(txt_buf);
 	}
-	lv_mbox_set_text(mbox, txt_buf);
 	free(txt_buf);
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action); // Important. After set_text.
-
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _cal0_dump_window_action(lv_obj_t *btns, const char * txt)
+static lv_result_t _cal0_dump_window_action(lv_obj_t *mbox, u32 btn_idx)
 {
-	int btn_idx = lv_btnm_get_pressed(btns);
-
-	nyx_mbox_action(btns, txt);
+	nyx_mbox_close(mbox);
 
 	if (btn_idx == 1)
 	{
@@ -91,11 +133,11 @@ static lv_res_t _cal0_dump_window_action(lv_obj_t *btns, const char * txt)
 		_create_window_dump_done(error, "cal0.bin");
 	}
 
-	return LV_RES_INV;
+	return LV_RESULT_INVALID;
 }
 
 
-static lv_res_t _battery_dump_window_action(lv_obj_t * btn)
+static lv_result_t _battery_dump_window_action(lv_obj_t * btn)
 {
 	int error = sd_mount();
 
@@ -114,7 +156,7 @@ static lv_res_t _battery_dump_window_action(lv_obj_t * btn)
 
 	_create_window_dump_done(error, "fuel_gauge.bin");
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
 static void _mmio_read(u32 *dst, u32 addr, u32 words)
@@ -143,7 +185,7 @@ static int _save_mmio_to_file(u32 addr, u32 size, const char *path)
 	return res;
 }
 
-static lv_res_t _bootrom_dump_window_action(lv_obj_t * btn)
+static lv_result_t _bootrom_dump_window_action(lv_obj_t * btn)
 {
 	static const u32 BOOTROM_SIZE = 0x18000;
 
@@ -182,31 +224,9 @@ static lv_res_t _bootrom_dump_window_action(lv_obj_t * btn)
 	}
 	_create_window_dump_done(error, "evp_thunks.bin, bootrom_patched.bin, bootrom_unpatched.bin");
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-#ifndef __aarch64__
-static u8 _ccplex_set_fuse_rd_tz[] = {
-	0xC1, 0x00, 0x00, 0x18, // 0x00: LDR  W1, =APB_MISC_PP_FUSE_READ_TZ
-	0xE0, 0x03, 0x80, 0xD2, // 0x04: MOV  X0, #0x1F
-	0x20, 0x00, 0x00, 0xB9, // 0x08: STR  W0, [X1]
-	0x1F, 0x71, 0x08, 0xD5, // 0x0C: IC   IALLUIS
-	0x9F, 0x3B, 0x03, 0xD5, // 0x10: DSB  ISH
-	0xFE, 0xFF, 0xFF, 0x17, // 0x14: B    loop
-	0xA4, 0x00, 0x00, 0x70, // 0x18: APB_MISC_PP_FUSE_READ_TZ/////////////////////check default value for sure
-};
-
-static void _unlock_reserved_odm_fuses(bool lock)
-{
-	_ccplex_set_fuse_rd_tz[4] = lock ? 0xE0 : 0x00;
-	_ccplex_set_fuse_rd_tz[5] = lock ? 0x03 : 0x00;
-
-	// Launch payload on CCPLEX EL3 in order to unlock reserved ODM8-29 fuses.
-	ccplex_boot_cpu0((u32)_ccplex_set_fuse_rd_tz, false);
-	msleep(100);
-	ccplex_powergate_cpu0();
-}
-#else
 #define APB_MISC_PP_FUSE_READ_TZ 0xA4
 
 static void _unlock_reserved_odm_fuses(bool lock)
@@ -214,9 +234,8 @@ static void _unlock_reserved_odm_fuses(bool lock)
 	// Already running on CCPLEX EL3, so set the register directly.
 	APB_MISC(APB_MISC_PP_FUSE_READ_TZ) = lock ? 0x1F : 0;
 }
-#endif
 
-static lv_res_t _fuse_dump_window_action(lv_obj_t * btn)
+static lv_result_t _fuse_dump_window_action(lv_obj_t * btn)
 {
 	int error = sd_mount();
 	if (!error)
@@ -260,10 +279,10 @@ static lv_res_t _fuse_dump_window_action(lv_obj_t * btn)
 	else
 		_create_window_dump_done(error, "fuse_cached_t210b01_x*.bin, fuse_array_raw_t210b01.bin");
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _kfuse_dump_window_action(lv_obj_t * btn)
+static lv_result_t _kfuse_dump_window_action(lv_obj_t * btn)
 {
 	u32 buf[KFUSE_NUM_WORDS];
 	int error = kfuse_read(buf);
@@ -282,29 +301,21 @@ static lv_res_t _kfuse_dump_window_action(lv_obj_t * btn)
 
 	_create_window_dump_done(error, "kfuses.bin");
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_cal0(lv_obj_t *btn)
+static lv_result_t _create_mbox_cal0(lv_obj_t *btn)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\251", "\222Dump", "\222Close", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-
-	lv_mbox_set_text(mbox, "#C7EA46 CAL0 Info#");
+	lv_obj_t * mbox = nyx_mbox_create("#C7EA46 CAL0 Info#", NULL, NULL, LV_HOR_RES / 9 * 5);
 
 	char *txt_buf = malloc(SZ_16K);
 	txt_buf[0] = 0;
 
-	lv_obj_t * lb_desc = lv_label_create(mbox, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc, true);
-	lv_label_set_style(lb_desc, &monospace_text);
+	lv_obj_t * lb_desc = nyx_label_create(nyx_mbox_get_content(mbox), NULL);
+	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_add_style(lb_desc, &nyx_st.mono, 0);
+	lv_obj_set_style_text_align(lb_desc, LV_TEXT_ALIGN_LEFT, 0);
 	lv_obj_set_width(lb_desc, LV_HOR_RES / 9 * 4);
 
 	sd_mount();
@@ -409,12 +420,10 @@ out:
 	free(txt_buf);
 	sd_unmount();
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, _cal0_dump_window_action);
+	nyx_mbox_add_btns(mbox, mbox_btn_map, _cal0_dump_window_action);
 
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
 u32 wafer16nm[] =
@@ -441,14 +450,7 @@ u32 wafer20nm[] =
 	0x00000000,
 };
 
-typedef struct _hw_info_t
-{
-	lv_obj_t *ver;
-	lv_obj_t *wafer_img;
-	lv_obj_t *wafer_txt;
-} hw_info_t;
-
-hw_info_t *hw_info = NULL;
+static u32 *wafer_map = NULL;
 
 //! TODO: Limits assumed based on known samples.
 #define WAFER_20NM_X_MIN  -9
@@ -462,9 +464,9 @@ hw_info_t *hw_info = NULL;
 #define WAFER_16NM_Y_MIN   0
 #define WAFER_16NM_Y_MAX  28
 
-void _hw_info_wafer(int die_x, int die_y)
+static void _hw_info_wafer(lv_obj_t *parent, int die_x, int die_y)
 {
-	static lv_img_dsc_t wafer_desc = { 0 };
+	static lv_image_dsc_t wafer_desc = { 0 };
 	int diameter;
 
 	if (h_cfg.t210b01)
@@ -489,12 +491,11 @@ void _hw_info_wafer(int die_x, int die_y)
 	const u32 die_size = 2;
 	const u32 die_side = die_size + 1;
 	const u32 die_line = die_side * diameter + 1;
-	const int align_off = (die_size - 2) * diameter;
 	const u32 die_color = (die_x == -1) ? 0xFFFF0000 : 0x30FFFFFF; // Red for OOB.
 	const u32 str_color = 0x10FFFFFF;
 	const u32 hit_color = 0xFFFF8000;
 
-	u32 *wafer_map = zalloc(die_line * die_line * sizeof(u32));
+	wafer_map = zalloc(die_line * die_line * sizeof(u32));
 
 	for (int y = 0; y < diameter; y++)
 	{
@@ -545,71 +546,55 @@ void _hw_info_wafer(int die_x, int die_y)
 			memcpy(&wafer_map[pos_y + die_line * i], &wafer_map[pos_y], die_line * sizeof(u32));
 	}
 
-	wafer_desc.header.always_zero = 0;
+	memset(&wafer_desc, 0, sizeof(wafer_desc));
+	wafer_desc.header.magic = LV_IMAGE_HEADER_MAGIC;
+	wafer_desc.header.cf = LV_COLOR_FORMAT_ARGB8888;
 	wafer_desc.header.w = die_line;
 	wafer_desc.header.h = die_line;
-	wafer_desc.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
+	wafer_desc.header.stride = die_line * sizeof(u32);
 	wafer_desc.data_size = die_line * die_line * sizeof(u32);
 	wafer_desc.data = (u8 *)wafer_map;
 
-	lv_obj_t *wafer_img = lv_img_create(lv_scr_act(), NULL);
-	lv_img_set_src(wafer_img, &wafer_desc);
-	if (h_cfg.t210b01)
-		lv_obj_align(wafer_img, NULL, LV_ALIGN_IN_TOP_LEFT, LV_DPI * 58 / 11 - align_off, LV_DPI * 44 / 9 - align_off / 2);
-	else
-		lv_obj_align(wafer_img, NULL, LV_ALIGN_IN_TOP_LEFT, LV_DPI * 59 / 11 - align_off, LV_DPI * 74 / 15 - align_off / 2);
-	hw_info->wafer_img = wafer_img;
+	lv_obj_t *wafer = nyx_cont_create(parent);
+	lv_obj_set_flex_flow(wafer, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(wafer, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_margin_top(wafer, LV_DPI / 5, 0);
 
-	lv_obj_t *wafer_txt = lv_label_create(lv_scr_act(), NULL);
-	lv_label_set_style(wafer_txt, &monospace_text);
-	lv_label_set_static_text(wafer_txt, (die_x == -1) ? "Error" : "Wafer");
-	lv_obj_align(wafer_txt, wafer_img, LV_ALIGN_OUT_BOTTOM_MID, 0, 0);
-	hw_info->wafer_txt = wafer_txt;
+	lv_obj_t *wafer_img = lv_image_create(wafer);
+	lv_image_set_src(wafer_img, &wafer_desc);
+
+	lv_obj_t *wafer_txt = nyx_label_create(wafer, NULL);
+	lv_obj_add_style(wafer_txt, &nyx_st.mono, 0);
+	lv_label_set_text_static(wafer_txt, (die_x == -1) ? "Error" : "Wafer");
 }
 
-static lv_res_t _action_win_hw_info_status_close(lv_obj_t *btn)
+static lv_result_t _action_win_hw_info_status_close(lv_obj_t *btn)
 {
-	if (hw_info)
-	{
-		lv_img_dsc_t *wafer_dsc = (lv_img_dsc_t *)lv_img_get_src(hw_info->wafer_img);
-		lv_obj_del(hw_info->ver);
-		lv_obj_del(hw_info->wafer_img);
-		lv_obj_del(hw_info->wafer_txt);
-		free((u32 *)wafer_dsc->data);
-		free(hw_info);
-		hw_info = NULL;
-	}
+	lv_result_t res = nyx_win_close_action(btn);
 
-	return nyx_win_close_action(btn);
+	free(wafer_map);
+	wafer_map = NULL;
+
+	return res;
 }
 
-static lv_res_t _create_window_hw_info_status(lv_obj_t *btn)
+static lv_result_t _create_window_hw_info_status(lv_obj_t *btn)
 {
 	u32 uptime_s = get_tmr_s();
 
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_CHIP" HW & Fuses Info", _action_win_hw_info_status_close);
-	lv_win_add_btn(win, NULL, SYMBOL_DOWNLOAD" Dump fuses", _fuse_dump_window_action);
-	lv_win_add_btn(win, NULL, SYMBOL_INFO" CAL0 Info", _create_mbox_cal0);
+	nyx_win_add_btn(win, SYMBOL_DOWNLOAD" Dump fuses", _fuse_dump_window_action);
+	nyx_win_add_btn(win, SYMBOL_INFO" CAL0 Info", _create_mbox_cal0);
+	_info_win_flex(win);
 
-	lv_obj_t *desc = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc, LV_HOR_RES / 2 / 5 * 2, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
-
-	lv_obj_t * lb_desc = lv_label_create(desc, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc, true);
-	lv_label_set_style(lb_desc, &monospace_text);
+	lv_obj_t * lb_desc = _info_col(win, LV_HOR_RES / 2 / 5 * 2, true);
 
 	char version[32];
 	s_printf(version, "%s%d.%d.%d%c", NYX_VER_RL ? "v" : "", NYX_VER_MJ, NYX_VER_MN, NYX_VER_HF, NYX_VER_RL > 'a' ? NYX_VER_RL : 0);
-	lv_obj_t * lbl_ver = lv_label_create(lv_scr_act(), NULL);
-	lv_label_set_style(lbl_ver, &hint_small_style_white);
-	lv_label_set_text(lbl_ver, version);
-	lv_obj_align(lbl_ver, status_bar.bar_bg, LV_ALIGN_OUT_TOP_RIGHT, -LV_DPI * 9 / 23, -LV_DPI * 2 / 13);
+	lv_obj_t * lbl_ver = nyx_label_create(nyx_win_get_header(win), version);
+	lv_obj_add_style(lbl_ver, &nyx_st.hint, 0);
 
-	hw_info = zalloc(sizeof(hw_info_t));
-	hw_info->ver = lbl_ver;
-
-	lv_label_set_static_text(lb_desc,
+	lv_label_set_text_static(lb_desc,
 		"#FF8000 SoC:#\n"
 		"#FF8000 SKU:#\n"
 		"#FF8000 DRAM ID:#\n"
@@ -636,12 +621,13 @@ static lv_res_t _create_window_hw_info_status(lv_obj_t *btn)
 		"Uptime:"
 	);
 
-	lv_obj_set_width(lb_desc, lv_obj_get_width(desc));
+	lv_obj_t *val = nyx_cont_create(win);
+	lv_obj_set_width(val, LV_HOR_RES / 7 * 2 + LV_DPI / 11);
+	_info_card(lb_desc, val, 40, LV_HOR_RES / 2 + LV_DPI / 2);
+	lv_obj_set_flex_flow(val, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(val, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
 
-	lv_obj_t *val = lv_cont_create(win, NULL);
-	lv_obj_set_size(val, LV_HOR_RES / 7 * 2 + LV_DPI / 11, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
-
-	lv_obj_t * lb_val = lv_label_create(val, lb_desc);
+	lv_obj_t * lb_val = _info_col(val, LV_PCT(100), true);
 
 	char *txt_buf = malloc(SZ_16K);
 
@@ -866,7 +852,7 @@ static lv_res_t _create_window_hw_info_status(lv_obj_t *btn)
 	die_x = (die_x & BIT(8)) ? (die_x - 512) : die_x;
 
 	// Render the wafer.
-	_hw_info_wafer(die_x, die_y);
+	_hw_info_wafer(val, die_x, die_y);
 
 	// Parse fuses and display them.
 	s_printf(txt_buf,
@@ -913,15 +899,8 @@ static lv_res_t _create_window_hw_info_status(lv_obj_t *btn)
 
 	lv_label_set_text(lb_val, txt_buf);
 
-	lv_obj_set_width(lb_val, lv_obj_get_width(val));
-	lv_obj_align(val, desc, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
-
-	lv_obj_t *desc2 = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc2, LV_HOR_RES / 2 / 5 * 4, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
-
-	lv_obj_t * lb_desc2 = lv_label_create(desc2, NULL);
-	lv_label_set_long_mode(lb_desc2, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc2, true);
+	lv_obj_t * lb_desc2 = _info_col(win, LV_HOR_RES / 2 / 5 * 4, false);
+	_info_card(lb_desc2, NULL, 100, LV_HOR_RES / 2 - LV_DPI - LV_DPI / 6);
 
 	// Prepare DRAM info.
 	emc_mr_data_t ram_vendor  = sdram_read_mrx(MR5_MAN_ID);
@@ -1328,10 +1307,7 @@ static lv_res_t _create_window_hw_info_status(lv_obj_t *btn)
 
 	free(txt_buf);
 
-	lv_obj_set_width(lb_desc2, lv_obj_get_width(desc2));
-	lv_obj_align(desc2, val, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 4, 0);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
 static char *ipatches_txt;
@@ -1354,18 +1330,12 @@ static void _ipatch_process(u32 offset, u32 value)
 	strcat(ipatches_txt, "\n");
 }
 
-static lv_res_t _create_window_bootrom_info_status(lv_obj_t *btn)
+static lv_result_t _create_window_bootrom_info_status(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_CHIP" Bootrom Info", NULL);
-	lv_win_add_btn(win, NULL, SYMBOL_DOWNLOAD" Dump Bootrom", _bootrom_dump_window_action);
+	nyx_win_add_btn(win, SYMBOL_DOWNLOAD" Dump Bootrom", _bootrom_dump_window_action);
 
-	lv_obj_t *desc = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc, LV_HOR_RES / 2 / 3 * 2, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
-
-	lv_obj_t * lb_desc = lv_label_create(desc, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc, true);
-	lv_label_set_style(lb_desc, &monospace_text);
+	lv_obj_t * lb_desc = _info_col(win, LV_HOR_RES / 2 / 3 * 2, true);
 
 	char *txt_buf = malloc(SZ_4K);
 	ipatches_txt = txt_buf;
@@ -1379,71 +1349,33 @@ static lv_res_t _create_window_bootrom_info_status(lv_obj_t *btn)
 
 	free(txt_buf);
 
-	lv_obj_set_width(lb_desc, lv_obj_get_width(desc));
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _launch_lockpick_action(lv_obj_t *btns, const char * txt)
+static lv_result_t _launch_lockpick_action(lv_obj_t *mbox, u32 btn_idx)
 {
-	int btn_idx = lv_btnm_get_pressed(btns);
-
-	nyx_mbox_action(btns, txt);
+	nyx_mbox_close(mbox);
 
 	if (btn_idx == 1)
-	{
-		lv_obj_t *list = lv_list_create(NULL, NULL);
-		lv_obj_set_size(list, 1, 1);
-		lv_list_set_single_mode(list, true);
-		lv_list_add(list, NULL, "Lockpick_RCM.bin", NULL);
-		lv_obj_t *btn;
-		btn = lv_list_get_prev_btn(list, NULL);
-		launch_payload(btn);
-		lv_obj_del(list);
-	}
+		launch_payload_file("Lockpick_RCM.bin");
 
-	return LV_RES_INV;
+	return LV_RESULT_INVALID;
 }
 
-static lv_res_t _create_mbox_lockpick(lv_obj_t *btn)
+static lv_result_t _create_mbox_lockpick(lv_obj_t *btn)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\251", "\222Continue", "\222Close", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
+	nyx_mbox_create("#FF8000 Lockpick RCM#\n\nThis will launch Lockpick RCM.\nDo you want to continue?\n\n"
+		"To return back from lockpick use\n#96FF00 Reboot to hekate#.",
+		mbox_btn_map, _launch_lockpick_action, LV_HOR_RES / 9 * 5);
 
-	lv_mbox_set_text(mbox, "#FF8000 Lockpick RCM#\n\nThis will launch Lockpick RCM.\nDo you want to continue?\n\n"
-		"To return back from lockpick use\n#96FF00 Reboot to hekate#.");
-
-	lv_mbox_add_btns(mbox, mbox_btn_map, _launch_lockpick_action);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_emmc_sandisk_report(lv_obj_t * btn)
+static lv_result_t _create_mbox_emmc_sandisk_report(lv_obj_t * btn)
 {
-	static lv_style_t h_style;
-	lv_style_copy(&h_style, &lv_style_transp);
-	h_style.body.padding.inner = 0;
-	h_style.body.padding.hor = LV_DPI - (LV_DPI / 4);
-	h_style.body.padding.ver = LV_DPI / 6;
-
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\251", "\222Close", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 8);
-
-	lv_mbox_set_text(mbox, "#C7EA46 Sandisk Device Report#");
+	lv_obj_t *mbox = nyx_mbox_create("#C7EA46 Sandisk Device Report#", NULL, NULL, LV_HOR_RES / 9 * 8);
 
 	u8 *buf = zalloc(EMMC_BLOCKSIZE);
 	char *txt_buf = malloc(SZ_32K);
@@ -1452,26 +1384,10 @@ static lv_res_t _create_mbox_emmc_sandisk_report(lv_obj_t * btn)
 	txt_buf2[0] = 0;
 
 	// Create SoC Info container.
-	lv_obj_t *h1 = lv_cont_create(mbox, NULL);
-	lv_cont_set_style(h1, &h_style);
-	lv_cont_set_fit(h1, false, true);
-	lv_obj_set_width(h1, (LV_HOR_RES / 9) * 7);
-	lv_obj_set_click(h1, false);
-	lv_cont_set_layout(h1, LV_LAYOUT_OFF);
+	lv_obj_t *h1 = _info_mbox_row(mbox);
 
-	lv_obj_t * lb_desc = lv_label_create(h1, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc, true);
-	lv_label_set_style(lb_desc, &monospace_text);
-	lv_obj_set_width(lb_desc, LV_HOR_RES / 9 * 4);
-
-	lv_obj_t * lb_desc2 = lv_label_create(h1, NULL);
-	lv_label_set_long_mode(lb_desc2, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc2, true);
-	lv_label_set_style(lb_desc2, &monospace_text);
-	lv_obj_set_width(lb_desc2, LV_HOR_RES / 9 * 3);
-	lv_obj_align(lb_desc2, lb_desc, LV_ALIGN_OUT_RIGHT_TOP, 0, 0);
-
+	lv_obj_t * lb_desc = _info_col(h1, LV_HOR_RES / 9 * 4, true);
+	lv_obj_t * lb_desc2 = _info_col(h1, LV_HOR_RES / 9 * 3, true);
 
 	if (emmc_initialize(false))
 	{
@@ -1569,9 +1485,9 @@ static lv_res_t _create_mbox_emmc_sandisk_report(lv_obj_t * btn)
 			//"#FF8000 Pre EOL State SYS:#     %d\n"
 			//"#FF8000 Pre EOL State MLC:#     %d\n"
 			"#FF8000 Uncorrectable ECC:#     %d\n"
-			"#FF8000 Temperature Now:#       %d oC\n"
-			//"#FF8000 Temperature Min:#       %d oC\n"
-			"#FF8000 Temperature Max:#       %d oC\n"
+			"#FF8000 Temperature Now:#       %d \xC2\xB0""C\n"
+			//"#FF8000 Temperature Min:#       %d \xC2\xB0""C\n"
+			"#FF8000 Temperature Max:#       %d \xC2\xB0""C\n"
 			"#FF8000 Health Level EUDA:#     %d%%\n"
 			//"#FF8000 Health Level SYS:#      %d%%\n"
 			"#FF8000 Health Level MLC:#      %d%%",
@@ -1610,25 +1526,15 @@ out:
 	free(txt_buf);
 	free(txt_buf2);
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action); // Important. After set_text.
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
+	nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_sd_vendor_info(lv_obj_t * btn)
+static lv_result_t _create_mbox_sd_vendor_info(lv_obj_t * btn)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_layer_top(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\251", "\222Close", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-
-	lv_mbox_set_text(mbox, "#C7EA46 SD Vendor/Reserved Data#\nPlease wait..");
+	lv_obj_t *mbox = nyx_mbox_create("#C7EA46 SD Vendor/Reserved Data#\nPlease wait..", NULL, NULL, LV_HOR_RES / 9 * 5);
 	manual_system_maintenance(true);
 
 	u8 *buf = zalloc(EMMC_BLOCKSIZE);
@@ -1638,25 +1544,10 @@ static lv_res_t _create_mbox_sd_vendor_info(lv_obj_t * btn)
 	txt_buf2[0] = 0;
 
 	// Create SoC Info container.
-	lv_obj_t *h1 = lv_cont_create(mbox, NULL);
-	lv_cont_set_style(h1, &lv_style_transp_tight);
-	lv_cont_set_fit(h1, false, true);
-	lv_obj_set_width(h1, (LV_HOR_RES / 9) * 4);
-	lv_obj_set_click(h1, false);
-	lv_cont_set_layout(h1, LV_LAYOUT_OFF);
+	lv_obj_t *h1 = _info_mbox_row(mbox);
 
-	lv_obj_t * lb_desc = lv_label_create(h1, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc, true);
-	lv_label_set_style(lb_desc, &monospace_text);
-	lv_obj_set_width(lb_desc, LV_HOR_RES / 9 * 2);
-
-	lv_obj_t * lb_desc2 = lv_label_create(h1, NULL);
-	lv_label_set_long_mode(lb_desc2, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc2, true);
-	lv_label_set_style(lb_desc2, &monospace_text);
-	lv_obj_set_width(lb_desc2, LV_HOR_RES / 9 * 2);
-	lv_obj_align(lb_desc2, lb_desc, LV_ALIGN_OUT_RIGHT_TOP, 0, 0);
+	lv_obj_t * lb_desc = _info_col(h1, LV_HOR_RES / 9 * 2, true);
+	lv_obj_t * lb_desc2 = _info_col(h1, LV_HOR_RES / 9 * 2, true);
 
 	if (sd_mount())
 	{
@@ -1761,7 +1652,7 @@ static lv_res_t _create_mbox_sd_vendor_info(lv_obj_t * btn)
 	else
 		strcpy(txt_buf2 + strlen(txt_buf2), "#00DDFF Health Report Data#\n#FFDD00 Not supported!#");
 
-	lv_mbox_set_text(mbox, "#C7EA46 SD Vendor/Reserved Data#");
+	nyx_mbox_set_text(mbox, "#C7EA46 SD Vendor/Reserved Data#");
 
 	lv_label_set_text(lb_desc, txt_buf);
 	lv_label_set_text(lb_desc2, txt_buf2);
@@ -1773,53 +1664,34 @@ out:
 	free(txt_buf);
 	free(txt_buf2);
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action); // Important. After set_text.
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
+	nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
 static lv_obj_t *bench_sd_err_label = NULL;
 
-static lv_res_t _create_mbox_benchmark(bool sd_bench)
+static lv_result_t _create_mbox_benchmark(bool sd_bench)
 {
 	sdmmc_storage_t *storage;
 
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES * 3 / 7);
 
 	char *txt_buf = malloc(SZ_16K);
 
 	s_printf(txt_buf, "#FF8000 %s Benchmark#\n[Raw Reads] Abort: VOL- & VOL+", sd_bench ? "SD Card" : "eMMC");
 
-	lv_mbox_set_text(mbox, txt_buf);
+	lv_obj_t *mbox = nyx_mbox_create(txt_buf, NULL, NULL, LV_HOR_RES * 3 / 7);
 	txt_buf[0] = 0;
 
-	lv_obj_t *h1 = lv_cont_create(mbox, NULL);
-	lv_cont_set_fit(h1, false, true);
-	lv_cont_set_style(h1, &lv_style_transp_tight);
-	lv_obj_set_width(h1, lv_obj_get_width(mbox) - LV_DPI / 10);
+	lv_obj_t *lbl_status = nyx_label_create(nyx_mbox_get_content(mbox), " ");
+	lv_obj_add_style(lbl_status, &nyx_st.mono, 0);
 
-	lv_obj_t *lbl_status = lv_label_create(h1, NULL);
-	lv_label_set_style(lbl_status, &monospace_text);
-	lv_label_set_recolor(lbl_status, true);
-	lv_label_set_text(lbl_status, " ");
-	lv_obj_align(lbl_status, h1, LV_ALIGN_IN_TOP_MID, 0, 0);
-
-	lv_obj_t *bar = lv_bar_create(mbox, NULL);
+	lv_obj_t *bar = lv_bar_create(nyx_mbox_get_content(mbox));
 	lv_obj_set_size(bar, LV_DPI * 2, LV_DPI / 5);
 	lv_bar_set_range(bar, 0, 100);
-	lv_bar_set_value(bar, 0);
+	lv_bar_set_value(bar, 0, LV_ANIM_OFF);
 
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
 	manual_system_maintenance(true);
 
 	int res = 0;
@@ -1842,7 +1714,7 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 
 	if (res)
 	{
-		lv_mbox_set_text(mbox, "#FFDD00 Failed to init Storage!#");
+		nyx_mbox_set_text(mbox, "#FFDD00 Failed to init Storage!#");
 		goto out;
 	}
 
@@ -1910,28 +1782,26 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 			pct = (lba_curr * 100) / sct_rem_seq;
 			if (pct != prevPct && render_timer < get_tmr_ms())
 			{
-				lv_bar_set_value(bar, pct);
+				lv_bar_set_value(bar, pct, LV_ANIM_OFF);
 				manual_system_maintenance(true);
 				render_timer = get_tmr_ms() + render_min_ms;
 
 				prevPct = pct;
 
-				if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+				if (nyx_op_cancel_check())
 					error = -1;
 			}
 
 			if (error)
 				goto error;
 		}
-		lv_bar_set_value(bar, 100);
+		lv_bar_set_value(bar, 100, LV_ANIM_OFF);
 
 		// Calculate rate for transfer.
 		u32 rate_1k = (u64)size_bytes_seq * 1000 * 1000 * 1000 / mb_div / timer;
 		s_printf(txt_buf + strlen(txt_buf), " SEQ 16MB - Rate: #C7EA46 %3d.%02d %s#",
 			rate_1k / 1000, (rate_1k % 1000) / 10, mbs_text);
 		lv_label_set_text(lbl_status, txt_buf);
-		lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 		manual_system_maintenance(true);
 
 		pct = 0;
@@ -1959,20 +1829,20 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 			pct = (lba_curr * 100) / sct_rem_4kb;
 			if (pct != prevPct && render_timer < get_tmr_ms())
 			{
-				lv_bar_set_value(bar, pct);
+				lv_bar_set_value(bar, pct, LV_ANIM_OFF);
 				manual_system_maintenance(true);
 				render_timer = get_tmr_ms() + render_min_ms;
 
 				prevPct = pct;
 
-				if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+				if (nyx_op_cancel_check())
 					error = -1;
 			}
 
 			if (error)
 				goto error;
 		}
-		lv_bar_set_value(bar, 100);
+		lv_bar_set_value(bar, 100, LV_ANIM_OFF);
 
 		qsort(times_taken_4k, loop_idx, sizeof(u32), qsort_compare_int); // Use int for faster compare. Value can't exceed 2s.
 
@@ -1993,8 +1863,6 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 		s_printf(txt_buf + strlen(txt_buf), " SEQ  4KB - Rate: #C7EA46 %3d.%02d %s# IOPS: #C7EA46 %4d# %4d %4d \n",
 			rate_1k / 1000, (rate_1k % 1000) / 10, mbs_text, iops, 1000000 / pct95, 1000000 / pct05);
 		lv_label_set_text(lbl_status, txt_buf);
-		lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 		manual_system_maintenance(true);
 
 		u32 lba_idx = 0;
@@ -2034,20 +1902,20 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 			pct = (lba_idx * 100) / rnd_off_cnt;
 			if (pct != prevPct && render_timer < get_tmr_ms())
 			{
-				lv_bar_set_value(bar, pct);
+				lv_bar_set_value(bar, pct, LV_ANIM_OFF);
 				manual_system_maintenance(true);
 				render_timer = get_tmr_ms() + render_min_ms;
 
 				prevPct = pct;
 
-				if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+				if (nyx_op_cancel_check())
 					error = -1;
 			}
 
 			if (error)
 				goto error;
 		}
-		lv_bar_set_value(bar, 100);
+		lv_bar_set_value(bar, 100, LV_ANIM_OFF);
 
 		qsort(times_taken_4k, loop_idx, sizeof(u32), qsort_compare_int); // Use int for faster compare. Value can't exceed 2s.
 
@@ -2069,8 +1937,6 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 		if (iter_curr == iters - 1)
 			txt_buf[strlen(txt_buf) - 1] = 0; // Cut off last new line.
 		lv_label_set_text(lbl_status, txt_buf);
-		lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 		manual_system_maintenance(true);
 	}
 
@@ -2086,10 +1952,9 @@ error:
 			s_printf(txt_buf + strlen(txt_buf), "\n#FFDD00                 IO Error occurred!                #");
 
 		lv_label_set_text(lbl_status, txt_buf);
-		lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
 	}
 
-	lv_obj_del(bar);
+	lv_obj_delete(bar);
 
 	if (sd_bench && error && error != -1)
 		sd_end();
@@ -2105,7 +1970,7 @@ error:
 
 out:
 	s_printf(txt_buf, "#FF8000 %s Benchmark#\n[Raw Reads]", sd_bench ? "SD Card" : "eMMC");
-	lv_mbox_set_text(mbox, txt_buf);
+	nyx_mbox_set_text(mbox, txt_buf);
 
 	// Update SDMMC error info in case it changed.
 	if (sd_bench && bench_sd_err_label)
@@ -2120,37 +1985,32 @@ out:
 
 	free(txt_buf);
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action); // Important. After set_text.
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+	nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_emmc_bench(lv_obj_t * btn)
+static lv_result_t _create_mbox_emmc_bench(lv_obj_t * btn)
 {
 	_create_mbox_benchmark(false);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_sd_bench(lv_obj_t * btn)
+static lv_result_t _create_mbox_sd_bench(lv_obj_t * btn)
 {
 	_create_mbox_benchmark(true);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
+static lv_result_t _create_window_emmc_info_status(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_CHIP" Internal eMMC Info", NULL);
-	lv_win_add_btn(win, NULL, SYMBOL_CHIP" Benchmark", _create_mbox_emmc_bench);
+	nyx_win_add_btn(win, SYMBOL_CHIP" Benchmark", _create_mbox_emmc_bench);
+	_info_win_flex(win);
 
-	lv_obj_t *desc = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc, LV_HOR_RES / 2 / 6 * 2, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
-
-	lv_obj_t * lb_desc = lv_label_create(desc, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc, true);
+	lv_obj_t * lb_desc = _info_col(win, LV_HOR_RES / 2 / 6 * 2, false);
 
 	char *txt_buf = malloc(SZ_16K);
 	txt_buf[0] = '\n';
@@ -2160,7 +2020,7 @@ static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
 	if (emmc_initialize(false))
 	{
 		lv_label_set_text(lb_desc, "#FFDD00 Failed to init eMMC!#");
-		lv_obj_set_width(lb_desc, lv_obj_get_width(desc));
+		lv_obj_set_width(lb_desc, LV_PCT(100));
 		emmc_errors = emmc_get_error_count();
 
 		goto out_error;
@@ -2188,7 +2048,7 @@ static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
 		break;
 	case 0x45: // Unofficial.
 		strcat(txt_buf, "SanDisk ");
-		lv_win_add_btn(win, NULL, SYMBOL_FILE_ALT" Device Report", _create_mbox_emmc_sandisk_report);
+		nyx_win_add_btn(win, SYMBOL_FILE_ALT" Device Report", _create_mbox_emmc_sandisk_report);
 		break;
 	case 0x89: // Unofficial.
 		strcat(txt_buf, "Silicon Motion ");
@@ -2298,7 +2158,7 @@ static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
 		bkops,
 		life_a_txt, life_b_txt, rsvd_blocks);
 
-	lv_label_set_static_text(lb_desc,
+	lv_label_set_text_static(lb_desc,
 		"#00DDFF CID:#\n"
 		"Vendor ID:\n"
 		"Model:\n"
@@ -2315,23 +2175,23 @@ static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
 		"Estimated Life:\n"
 		"Reserved Used:"
 	);
-	lv_obj_set_width(lb_desc, lv_obj_get_width(desc));
 
-	lv_obj_t *info = lv_cont_create(win, NULL);
-	lv_obj_set_size(info, LV_HOR_RES / 11 * 3, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
+	lv_obj_t *info = nyx_cont_create(win);
+	lv_obj_set_width(info, LV_HOR_RES / 11 * 3);
+	_info_card(lb_desc, info, 40, LV_HOR_RES / 2 - LV_DPI * 4 / 5);
 
-	lv_obj_t * lb_val = lv_label_create(info, lb_desc);
+	lv_obj_t *lb_val = _info_col(info, LV_PCT(100), false);
 
 	lv_label_set_text(lb_val, txt_buf);
 
-	lv_obj_set_width(lb_val, lv_obj_get_width(info));
-	lv_obj_align(info, desc, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+	lv_obj_set_width(lb_val, LV_PCT(100));
 
-	lv_obj_t *desc2 = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc2, LV_HOR_RES / 2 / 4 * 4, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
+	lv_obj_t *desc2 = nyx_cont_create(win);
+	lv_obj_set_width(desc2, LV_HOR_RES / 2 / 4 * 4);
+	_info_card(desc2, NULL, 100, LV_HOR_RES / 2 + LV_DPI / 5);
 
-	lv_obj_t * lb_desc2 = lv_label_create(desc2, lb_desc);
-	lv_label_set_style(lb_desc2, &monospace_text);
+	lv_obj_t *lb_desc2 = _info_col(desc2, LV_PCT(100), false);
+	lv_obj_add_style(lb_desc2, &nyx_st.mono, 0);
 
 	u32 boot_size = emmc_storage.ext_csd.boot_mult << 17;
 	u32 rpmb_size = emmc_storage.ext_csd.rpmb_mult << 17;
@@ -2380,8 +2240,7 @@ static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
 	emmc_gpt_free(&gpt);
 
 	lv_label_set_text(lb_desc2, txt_buf);
-	lv_obj_set_width(lb_desc2, lv_obj_get_width(desc2));
-	lv_obj_align(desc2, info, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 6, 0);
+	lv_obj_set_width(lb_desc2, LV_PCT(100));
 
 	emmc_errors = emmc_get_error_count();
 	if (emmc_get_mode() < EMMC_MMC_HS400  ||
@@ -2390,13 +2249,9 @@ static lv_res_t _create_window_emmc_info_status(lv_obj_t *btn)
 		emmc_errors[EMMC_ERROR_RW_RETRY])
 	{
 out_error:;
-		lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-		lv_obj_set_style(dark_bg, &mbox_darken);
-		lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
 
 		static const char * mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-		lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-		lv_mbox_set_recolor_text(mbox, true);
+		lv_obj_t *mbox = nyx_mbox_create(NULL, NULL, NULL, LV_HOR_RES / 9 * 5);
 
 		s_printf(txt_buf,
 			"#FF8000 eMMC Issues Warning#\n\n"
@@ -2413,34 +2268,34 @@ out_error:;
 			emmc_errors[EMMC_ERROR_RW_FAIL],
 			emmc_errors[EMMC_ERROR_RW_RETRY]);
 
-		lv_mbox_set_text(mbox, txt_buf);
-		lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
+		nyx_mbox_set_text(mbox, txt_buf);
+		nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 		lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_set_top(mbox, true);
 	}
 
 	emmc_end();
 	free(txt_buf);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
+static lv_result_t _create_window_sdcard_info_status(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_SD" microSD Card Info", NULL);
-	lv_win_add_btn(win, NULL, SYMBOL_SD" Benchmark", _create_mbox_sd_bench);
-	lv_win_add_btn(win, NULL, SYMBOL_FILE_ALT" Vendor Registers", _create_mbox_sd_vendor_info);
+	nyx_win_add_btn(win, SYMBOL_SD" Benchmark", _create_mbox_sd_bench);
+	nyx_win_add_btn(win, SYMBOL_FILE_ALT" Vendor Registers", _create_mbox_sd_vendor_info);
+	_info_win_flex(win);
+	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_ROW_WRAP);
 
-	lv_obj_t *desc = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc, LV_HOR_RES / 2 / 6 * 2, LV_VER_RES - (LV_DPI * 11 / 8) * 5 / 2);
+	lv_obj_t *desc = nyx_cont_create(win);
+	lv_obj_set_width(desc, LV_HOR_RES / 2 / 6 * 2);
 
-	lv_obj_t * lb_desc = lv_label_create(desc, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
+	lv_obj_t * lb_desc = nyx_label_create(desc, NULL);
+	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_MODE_WRAP);
 	lv_label_set_recolor(lb_desc, true);
 
 	lv_label_set_text(lb_desc, "#D4FF00 Please wait...#");
-	lv_obj_set_width(lb_desc, lv_obj_get_width(desc));
+	lv_obj_set_width(lb_desc, LV_PCT(100));
 
 	// Disable buttons.
 	nyx_window_toggle_buttons(win, true);
@@ -2466,10 +2321,11 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 		"Initial bus:"
 	);
 
-	lv_obj_t *val = lv_cont_create(win, NULL);
-	lv_obj_set_size(val, LV_HOR_RES / 12 * 3, LV_VER_RES - (LV_DPI * 11 / 8) * 5 / 2);
+	lv_obj_t *val = nyx_cont_create(win);
+	lv_obj_set_width(val, LV_HOR_RES / 12 * 3);
+	_info_card(desc, val, 40, LV_HOR_RES / 2 - LV_DPI / 3);
 
-	lv_obj_t * lb_val = lv_label_create(val, lb_desc);
+	lv_obj_t *lb_val = _info_col(val, LV_PCT(100), false);
 
 	char *txt_buf = malloc(SZ_16K);
 	s_printf(txt_buf, "#00DDFF v%d.00#\n", sd_storage_get_scr_sda_ver(&sd_storage));
@@ -2632,15 +2488,14 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 
 	lv_label_set_text(lb_val, txt_buf);
 
-	lv_obj_set_width(lb_val, lv_obj_get_width(val));
-	lv_obj_align(val, desc, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+	lv_obj_set_width(lb_val, LV_PCT(100));
 
-	lv_obj_t *desc2 = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc2, LV_HOR_RES / 2 / 11 * 5, LV_VER_RES - (LV_DPI * 11 / 8) * 5 / 2);
+	lv_obj_t *desc2 = nyx_cont_create(win);
+	lv_obj_set_width(desc2, LV_HOR_RES / 2 / 11 * 5);
 
-	lv_obj_t * lb_desc2 = lv_label_create(desc2, lb_desc);
+	lv_obj_t *lb_desc2 = _info_col(desc2, LV_PCT(100), false);
 
-	lv_label_set_static_text(lb_desc2,
+	lv_label_set_text_static(lb_desc2,
 		"#00DDFF Card-Specific Data#\n"
 		"Cmd Classes:\n"
 		"Capacity:\n"
@@ -2653,13 +2508,13 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 		"Write Protect:\n"
 		"Vendor Info:"
 	);
-	lv_obj_set_width(lb_desc2, lv_obj_get_width(desc2));
-	lv_obj_align(desc2, val, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 5 * 3, 0);
+	lv_obj_set_width(lb_desc2, LV_PCT(100));
 
-	lv_obj_t *val2 = lv_cont_create(win, NULL);
-	lv_obj_set_size(val2, LV_HOR_RES / 4, LV_VER_RES - (LV_DPI * 11 / 8) * 5 / 2);
+	lv_obj_t *val2 = nyx_cont_create(win);
+	lv_obj_set_width(val2, LV_HOR_RES / 4);
+	_info_card(desc2, val2, 50, LV_HOR_RES / 2 - LV_DPI / 3);
 
-	lv_obj_t * lb_val2 = lv_label_create(val2, lb_desc);
+	lv_obj_t *lb_val2 = _info_col(val2, LV_PCT(100), false);
 
 	char *wp_info;
 	switch (sd_storage.csd.write_protect)
@@ -2764,43 +2619,34 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 
 	lv_label_set_text(lb_val2, txt_buf);
 
-	lv_obj_set_width(lb_val2, lv_obj_get_width(val2));
-	lv_obj_align(val2, desc2, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+	lv_obj_set_width(lb_val2, LV_PCT(100));
 
-	lv_obj_t *line_sep = lv_line_create(win, NULL);
-	static const lv_point_t line_pp[] = { {0, 0}, { LV_HOR_RES - (LV_DPI - (LV_DPI / 4)) * 12, 0} };
-	lv_line_set_points(line_sep, line_pp, 2);
-	lv_line_set_style(line_sep, lv_theme_get_current()->line.decor);
-	lv_obj_align(line_sep, desc, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI * 410 / 100, LV_DPI / 7);
+	lv_obj_t *desc3 = nyx_cont_create(win);
+	lv_obj_set_width(desc3, LV_HOR_RES / 2 / 2 * 2);
 
-	lv_obj_t *desc3 = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc3, LV_HOR_RES / 2 / 2 * 2, LV_VER_RES - (LV_DPI * 11 / 8) * 4);
-
-	lv_obj_t * lb_desc3 = lv_label_create(desc3, lb_desc);
+	lv_obj_t *lb_desc3 = _info_col(desc3, LV_PCT(100), false);
 	lv_label_set_text(lb_desc3, "#D4FF00 Acquiring info...#");
-	lv_obj_set_width(lb_desc3, lv_obj_get_width(desc3));
+	lv_obj_set_width(lb_desc3, LV_PCT(100));
 
-	lv_obj_align(desc3, desc, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
 
 	manual_system_maintenance(true);
 
-	lv_obj_set_size(desc3, LV_HOR_RES / 2 / 6 * 2, LV_VER_RES - (LV_DPI * 11 / 8) * 4);
-	lv_obj_align(desc3, desc, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
+	lv_obj_set_width(desc3, LV_HOR_RES / 2 / 6 * 2);
 
-	lv_obj_t *val3 = lv_cont_create(win, NULL);
-	lv_obj_set_size(val3, LV_HOR_RES / 12 * 3, LV_VER_RES - (LV_DPI * 11 / 8) * 4);
+	lv_obj_t *val3 = nyx_cont_create(win);
+	lv_obj_set_width(val3, LV_HOR_RES / 12 * 3);
+	_info_card(desc3, val3, 40, LV_HOR_RES / 2 - LV_DPI / 3);
 
-	lv_obj_t * lb_val3 = lv_label_create(val3, lb_desc);
+	lv_obj_t *lb_val3 = _info_col(val3, LV_PCT(100), false);
 	lv_label_set_text(lb_val3, "");
 
-	lv_obj_align(val3, desc3, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
 
-	lv_obj_t *desc4 = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc4, LV_HOR_RES / 2 / 2 * 2, LV_VER_RES - (LV_DPI * 11 / 8) * 4);
+	lv_obj_t *desc4 = nyx_cont_create(win);
+	lv_obj_set_width(desc4, LV_HOR_RES / 2 / 2 * 2);
 
-	lv_obj_t * lb_desc4 = lv_label_create(desc4, lb_desc);
+	lv_obj_t *lb_desc4 = _info_col(desc4, LV_PCT(100), false);
 	lv_label_set_text(lb_desc4, "                             ");
-	lv_obj_set_width(lb_desc4, lv_obj_get_width(desc4));
+	lv_obj_set_width(lb_desc4, LV_PCT(100));
 
 	lv_label_set_text(lb_desc4,
 		"#00DDFF SDMMC1 Errors:#\n"
@@ -2808,14 +2654,14 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 		"Read/Write fails:\n"
 		"Read/Write errors:"
 	);
-	lv_obj_set_size(desc4, LV_HOR_RES / 2 / 11 * 5, LV_VER_RES - (LV_DPI * 11 / 8) * 4);
-	lv_obj_set_width(lb_desc4, lv_obj_get_width(desc4));
-	lv_obj_align(desc4, val3, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 5 * 3, 0);
+	lv_obj_set_width(desc4, LV_HOR_RES / 2 / 11 * 5);
+	lv_obj_set_width(lb_desc4, LV_PCT(100));
 
-	lv_obj_t *val4 = lv_cont_create(win, NULL);
-	lv_obj_set_size(val4, LV_HOR_RES / 4, LV_VER_RES - (LV_DPI * 11 / 8) * 4);
+	lv_obj_t *val4 = nyx_cont_create(win);
+	lv_obj_set_width(val4, LV_HOR_RES / 4);
+	_info_card(desc4, val4, 50, LV_HOR_RES / 2 - LV_DPI / 3);
 
-	lv_obj_t *lb_val4 = lv_label_create(val4, lb_desc);
+	lv_obj_t *lb_val4 = _info_col(val4, LV_PCT(100), false);
 	bench_sd_err_label = lb_val4;
 
 	u16 *sd_errors = sd_get_error_count();
@@ -2826,8 +2672,7 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 
 	lv_label_set_text(lb_val4, txt_buf);
 
-	lv_obj_set_width(lb_val4, lv_obj_get_width(val4));
-	lv_obj_align(val4, desc4, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+	lv_obj_set_width(lb_val4, LV_PCT(100));
 
 	manual_system_maintenance(true);
 
@@ -2840,7 +2685,7 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 		"Size free/total:"
 	);
 
-	lv_obj_set_width(lb_desc3, lv_obj_get_width(desc3));
+	lv_obj_set_width(lb_desc3, LV_PCT(100));
 
 	s_printf(txt_buf, "\n%s\n%d %s\n%d/%d MiB",
 		sd_fs.fs_type == FS_EXFAT ? ("exFAT  "SYMBOL_SHRK) : ("FAT32"),
@@ -2851,7 +2696,7 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 
 	lv_label_set_text(lb_val3, txt_buf);
 
-	lv_obj_set_width(lb_val3, lv_obj_get_width(val3));
+	lv_obj_set_width(lb_val3, LV_PCT(100));
 
 	free(txt_buf);
 	sd_unmount();
@@ -2859,7 +2704,16 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 failed:
 	nyx_window_toggle_buttons(win, false);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
+}
+
+//! Appends the color as hex, drawn in itself unless it is too dark to read.
+static void _jc_color_add(char *val, const u8 *rgb)
+{
+	if (MAX(MAX(rgb[0], rgb[1]), rgb[2]) < 0x60)
+		s_printf(val + strlen(val), "%02X%02X%02X", rgb[0], rgb[1], rgb[2]);
+	else
+		s_printf(val + strlen(val), "#%02X%02X%02X %02X%02X%02X#", rgb[0], rgb[1], rgb[2], rgb[0], rgb[1], rgb[2]);
 }
 
 static void _controller_jc_info(char *desc, char *val, const char *name, jc_info_t *info, jc_bt_conn_t *pair, bool hos_paired)
@@ -2897,18 +2751,20 @@ static void _controller_jc_info(char *desc, char *val, const char *name, jc_info
 	}
 
 	strcat(desc, "Body:\nButtons:\n");
-	s_printf(val + strlen(val), "#%02X%02X%02X %02X%02X%02X#\n#%02X%02X%02X %02X%02X%02X#\n",
-		info->body[0], info->body[1], info->body[2], info->body[0], info->body[1], info->body[2],
-		info->buttons[0], info->buttons[1], info->buttons[2], info->buttons[0], info->buttons[1], info->buttons[2]);
+	_jc_color_add(val, info->body);
+	strcat(val, "\n");
+	_jc_color_add(val, info->buttons);
+	strcat(val, "\n");
 
 	// Only Pro Controllers store grip colors, others leave them blank.
 	bool grips = memcmp(info->grip_l, "\xFF\xFF\xFF", 3) || memcmp(info->grip_r, "\xFF\xFF\xFF", 3);
 	if (grips)
 	{
 		strcat(desc, "Grips:\n");
-		s_printf(val + strlen(val), "#%02X%02X%02X %02X%02X%02X# / #%02X%02X%02X %02X%02X%02X#\n",
-			info->grip_l[0], info->grip_l[1], info->grip_l[2], info->grip_l[0], info->grip_l[1], info->grip_l[2],
-			info->grip_r[0], info->grip_r[1], info->grip_r[2], info->grip_r[0], info->grip_r[1], info->grip_r[2]);
+		_jc_color_add(val, info->grip_l);
+		strcat(val, " / ");
+		_jc_color_add(val, info->grip_r);
+		strcat(val, "\n");
 	}
 
 	strcat(desc, "Stick calibration:\nPaired host:\nLink key:\n");
@@ -2922,23 +2778,23 @@ static void _controller_jc_info(char *desc, char *val, const char *name, jc_info
 }
 
 // Label pair inside a column, values lined up at a fixed offset. Returns the label to align the next pair under.
-static lv_obj_t *_controller_section(lv_obj_t *col, lv_obj_t *above, const char *desc, const char *val)
+static void _controller_section(lv_obj_t *col, const char *desc, const char *val)
 {
-	lv_obj_t *lb_desc = lv_label_create(col, NULL);
-	lv_label_set_recolor(lb_desc, true);
+	lv_obj_t *row = nyx_cont_create(col);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_column(row, 0, 0);
+	lv_obj_add_style(row, &nyx_st.card, 0);
+	lv_obj_set_style_bg_color(row, nyx_pal.bg_dark, 0);
+	lv_obj_set_width(row, LV_PCT(100));
+
+	lv_obj_t *lb_desc = _info_col(row, LV_HOR_RES / 5, false);
 	lv_label_set_text(lb_desc, desc);
-	if (above)
-		lv_obj_align(lb_desc, above, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 4);
 
-	lv_obj_t *lb_val = lv_label_create(col, lb_desc);
-	lv_label_set_text(lb_val, val);
-	lv_obj_align(lb_val, lb_desc, LV_ALIGN_OUT_RIGHT_TOP, 0, 0);
-	lv_obj_set_x(lb_val, lv_obj_get_x(lb_desc) + LV_HOR_RES / 5);
-
-	return lv_obj_get_height(lb_val) > lv_obj_get_height(lb_desc) ? lb_val : lb_desc;
+	lv_obj_t *lb_val = nyx_label_create(row, val);
+	lv_obj_set_style_text_align(lb_val, LV_TEXT_ALIGN_LEFT, 0);
 }
 
-static lv_res_t _create_window_controllers_status(lv_obj_t *btn)
+static lv_result_t _create_window_controllers_status(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_KEYBOARD" Controllers & Bluetooth", NULL);
 
@@ -3002,52 +2858,40 @@ static lv_res_t _create_window_controllers_status(lv_obj_t *btn)
 		}
 	}
 
-	// Two columns that pass drags to the page.
-	static lv_style_t h_style;
-	lv_style_copy(&h_style, &lv_style_transp);
-	h_style.body.padding.inner = 0;
-	h_style.body.padding.hor = LV_DPI - (LV_DPI / 4);
-	h_style.body.padding.ver = LV_DPI / 6;
+	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(win, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_top(win, LV_DPI / 6, 0);
 
-	lv_obj_t *col_l = lv_cont_create(win, NULL);
-	lv_cont_set_style(col_l, &h_style);
-	lv_cont_set_fit(col_l, false, true);
-	lv_obj_set_width(col_l, (LV_HOR_RES / 9) * 4);
-	lv_obj_set_click(col_l, false);
-	lv_cont_set_layout(col_l, LV_LAYOUT_OFF);
+	lv_obj_t *col_l = nyx_section_create(win, NULL, (LV_HOR_RES / 9) * 4);
+	lv_obj_set_style_pad_row(col_l, LV_DPI / 4, 0);
 
-	lv_obj_t *col_r = lv_cont_create(win, NULL);
-	lv_cont_set_style(col_r, &h_style);
-	lv_cont_set_fit(col_r, false, true);
-	lv_obj_set_width(col_r, (LV_HOR_RES / 9) * 4);
-	lv_obj_set_click(col_r, false);
-	lv_cont_set_layout(col_r, LV_LAYOUT_OFF);
-	lv_obj_align(col_r, col_l, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI * 11 / 25, 0);
+	lv_obj_t *col_r = nyx_section_create(win, NULL, (LV_HOR_RES / 9) * 4);
 
-	lv_obj_t *last_l = _controller_section(col_l, NULL, desc_l, val_l);
-	_controller_section(col_l, last_l, desc_bt, val_bt);
-	_controller_section(col_r, NULL, desc_r, val_r);
+	_controller_section(col_l, desc_l, val_l);
+	_controller_section(col_l, desc_bt, val_bt);
+	_controller_section(col_r, desc_r, val_r);
 
 	free(desc_l); free(val_l);
 	free(desc_r); free(val_r);
 	free(desc_bt); free(val_bt);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_window_battery_status(lv_obj_t *btn)
+static lv_result_t _create_window_battery_status(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_BATTERY_FULL" Battery Info", NULL);
-	lv_win_add_btn(win, NULL, SYMBOL_DOWNLOAD" Dump Fuel Regs", _battery_dump_window_action);
+	nyx_win_add_btn(win, SYMBOL_DOWNLOAD" Dump Fuel Regs", _battery_dump_window_action);
+	_info_win_flex(win);
 
-	lv_obj_t *desc = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc, LV_HOR_RES / 2 / 4 * 2, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
+	lv_obj_t *desc = nyx_cont_create(win);
+	lv_obj_set_width(desc, LV_HOR_RES / 2 / 4 * 2);
 
-	lv_obj_t * lb_desc = lv_label_create(desc, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
+	lv_obj_t * lb_desc = nyx_label_create(desc, NULL);
+	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_MODE_WRAP);
 	lv_label_set_recolor(lb_desc, true);
 
-	lv_label_set_static_text(lb_desc,
+	lv_label_set_text_static(lb_desc,
 		"#00DDFF Fuel Gauge IC Info:#\n"
 		"Capacity now:\n"
 		"Capacity full:\n"
@@ -3064,12 +2908,13 @@ static lv_res_t _create_window_battery_status(lv_obj_t *btn)
 		"Main PMIC:\n\n"
 		"CPU/GPU PMIC:\n"
 	);
-	lv_obj_set_width(lb_desc, lv_obj_get_width(desc));
+	lv_obj_set_width(lb_desc, LV_PCT(100));
 
-	lv_obj_t *val = lv_cont_create(win, NULL);
-	lv_obj_set_size(val, LV_HOR_RES / 5, LV_VER_RES - (LV_DPI * 11 / 7));
+	lv_obj_t *val = nyx_cont_create(win);
+	lv_obj_set_width(val, LV_HOR_RES / 5);
+	_info_card(desc, val, 55, LV_HOR_RES / 2 - LV_DPI / 3);
 
-	lv_obj_t * lb_val = lv_label_create(val, lb_desc);
+	lv_obj_t *lb_val = _info_col(val, LV_PCT(100), false);
 
 	char *txt_buf = malloc(SZ_16K);
 	int value = 0;
@@ -3114,7 +2959,7 @@ static lv_res_t _create_window_battery_status(lv_obj_t *btn)
 		s_printf(txt_buf + strlen(txt_buf), "%d mV\n", value);
 
 		max17050_get_property(MAX17050_TEMP, &value);
-		s_printf(txt_buf + strlen(txt_buf), "%d.%d oC\n\n\n", value / 10, (value >= 0 ? value : (~value + 1)) % 10);
+		s_printf(txt_buf + strlen(txt_buf), "%d.%d \xC2\xB0""C\n\n\n", value / 10, (value >= 0 ? value : (~value + 1)) % 10);
 	}
 	else
 		strcpy(txt_buf, "\n#FF8000 "SYMBOL_WARNING" Error!#\n\n\n\n\n\n\n\n\n\n\n\n\n");
@@ -3155,15 +3000,14 @@ static lv_res_t _create_window_battery_status(lv_obj_t *btn)
 
 	lv_label_set_text(lb_val, txt_buf);
 
-	lv_obj_set_width(lb_val, lv_obj_get_width(val));
-	lv_obj_align(val, desc, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+	lv_obj_set_width(lb_val, LV_PCT(100));
 
-	lv_obj_t *desc2 = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc2, LV_HOR_RES / 2 / 7 * 4, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
+	lv_obj_t *desc2 = nyx_cont_create(win);
+	lv_obj_set_width(desc2, LV_HOR_RES / 2 / 7 * 4);
 
-	lv_obj_t * lb_desc2 = lv_label_create(desc2, lb_desc);
+	lv_obj_t *lb_desc2 = _info_col(desc2, LV_PCT(100), false);
 
-	lv_label_set_static_text(lb_desc2,
+	lv_label_set_text_static(lb_desc2,
 		"#00DDFF Battery Charger IC Info:#\n"
 		"Input current limit:\n"
 		"System voltage limit:\n"
@@ -3176,13 +3020,13 @@ static lv_res_t _create_window_battery_status(lv_obj_t *btn)
 		"Input Wattage Limit:\n"
 		"USB-PD Profiles:"
 	);
-	lv_obj_set_width(lb_desc2, lv_obj_get_width(desc2));
-	lv_obj_align(desc2, val, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 2, 0);
+	lv_obj_set_width(lb_desc2, LV_PCT(100));
 
-	lv_obj_t *val2 = lv_cont_create(win, NULL);
-	lv_obj_set_size(val2, LV_HOR_RES / 2 / 3, LV_VER_RES - (LV_DPI * 11 / 7) - 5);
+	lv_obj_t *val2 = nyx_cont_create(win);
+	lv_obj_set_width(val2, LV_HOR_RES / 2 / 3);
+	_info_card(desc2, val2, 60, LV_HOR_RES / 2 - LV_DPI / 3);
 
-	lv_obj_t * lb_val2 = lv_label_create(val2, lb_desc);
+	lv_obj_t *lb_val2 = _info_col(val2, LV_PCT(100), false);
 	int iinlim = 0;
 
 	// Charger IC info.
@@ -3283,12 +3127,11 @@ static lv_res_t _create_window_battery_status(lv_obj_t *btn)
 
 	lv_label_set_text(lb_val2, txt_buf);
 
-	lv_obj_set_width(lb_val2, lv_obj_get_width(val2));
-	lv_obj_align(val2, desc2, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+	lv_obj_set_width(lb_val2, LV_PCT(100));
 
 	free(txt_buf);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
 static bool _lockpick_exists_check()
@@ -3330,199 +3173,93 @@ out:
 	return found;
 }
 
-void create_tab_info(lv_theme_t *th, lv_obj_t *parent)
+static lv_obj_t *_create_btn_row(lv_obj_t *parent)
 {
-	lv_page_set_scrl_layout(parent, LV_LAYOUT_PRETTY);
+	lv_obj_t *row = nyx_cont_create(parent);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_column(row, LV_DPI / 10, 0);
 
-	static lv_style_t h_style;
-	lv_style_copy(&h_style, &lv_style_transp);
-	h_style.body.padding.inner = 0;
-	h_style.body.padding.hor = LV_DPI - (LV_DPI / 4);
-	h_style.body.padding.ver = LV_DPI / 6;
+	return row;
+}
+
+static lv_obj_t *_create_tab_btn(lv_obj_t *parent, const char *text, nyx_action_t action)
+{
+	lv_obj_t *btn = nyx_btn_create(parent, text, action);
+	nyx_btn_bg_transp(btn);
+
+	return btn;
+}
+
+static void _create_group_sep(lv_obj_t *parent)
+{
+	lv_obj_t *line = nyx_line_create(parent, LV_PCT(100), 1);
+	lv_obj_set_style_bg_color(line, lv_color_hex(theme_bg_color ? (theme_bg_color + 0x171717) : 0x343434), 0);
+	lv_obj_set_style_margin_ver(line, LV_DPI / 10, 0);
+}
+
+void create_tab_info(lv_obj_t *parent)
+{
+	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_top(parent, LV_DPI / 4, 0);
 
 	// Create SoC Info container.
-	lv_obj_t *h1 = lv_cont_create(parent, NULL);
-	lv_cont_set_style(h1, &h_style);
-	lv_cont_set_fit(h1, false, true);
-	lv_obj_set_width(h1, (LV_HOR_RES / 9) * 4);
-	lv_obj_set_click(h1, false);
-	lv_cont_set_layout(h1, LV_LAYOUT_OFF);
+	lv_obj_t *h1 = nyx_section_create(parent, "SoC & HW Info", (LV_HOR_RES / 9) * 4);
 
-	lv_obj_t *label_sep = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_sep, "");
-
-	lv_obj_t *label_txt = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_txt, "SoC & HW Info");
-	lv_obj_set_style(label_txt, th->label.prim);
-	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, 0);
-
-	lv_obj_t *line_sep = lv_line_create(h1, NULL);
-	static const lv_point_t line_pp[] = { {0, 0}, { LV_HOR_RES - (LV_DPI - (LV_DPI / 4)) * 2, 0} };
-	lv_line_set_points(line_sep, line_pp, 2);
-	lv_line_set_style(line_sep, th->line.decor);
-	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
-
-	// Create Bootrom button.
-	lv_obj_t *btn = lv_btn_create(h1, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn, LV_BTN_STYLE_REL, &btn_transp_rel);
-		lv_btn_set_style(btn, LV_BTN_STYLE_PR,  &btn_transp_pr);
-		lv_btn_set_style(btn, LV_BTN_STYLE_INA, &btn_transp_ina);
-	}
-	lv_obj_t *label_btn = lv_label_create(btn, NULL);
-	lv_btn_set_fit(btn, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_CHIP"  Bootrom");
-	lv_obj_align(btn, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
-	lv_btn_set_action(btn, LV_BTN_ACTION_CLICK, _create_window_bootrom_info_status);
-
-	// Create TSEC Keys button.
-	lv_obj_t *btn2 = lv_btn_create(h1, btn);
-	label_btn = lv_label_create(btn2, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_KEY"  Lockpick");
-	lv_obj_align(btn2, btn, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI * 11 / 15, 0);
-	lv_btn_set_action(btn2, LV_BTN_ACTION_CLICK, _create_mbox_lockpick);
+	// Create Bootrom and Lockpick buttons.
+	lv_obj_t *row = _create_btn_row(h1);
+	_create_tab_btn(row, SYMBOL_CHIP"  Bootrom", _create_window_bootrom_info_status);
+	lv_obj_t *btn2 = _create_tab_btn(row, SYMBOL_KEY"  Lockpick", _create_mbox_lockpick);
 
 	bool lockpick_found = _lockpick_exists_check();
 	if (!lockpick_found)
-		lv_btn_set_state(btn2, LV_BTN_STATE_INA);
-
-	lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
-	lv_label_set_recolor(label_txt2, true);
+		lv_obj_set_disabled(btn2, true);
 
 	if (lockpick_found)
 	{
-		lv_label_set_static_text(label_txt2,
+		nyx_hint_create(h1,
 			"View Ipatches and dump the unpatched and patched versions\nof BootROM.\n"
 			"Or dump every single key via #C7EA46 Lockpick RCM#.\n");
 	}
 	else
 	{
-		lv_label_set_static_text(label_txt2,
+		nyx_hint_create(h1,
 			"View Ipatches and dump the unpatched and patched versions\nof BootROM. Or dump every single key via #C7EA46 Lockpick RCM#.\n"
 			"#FFDD00 bootloader/payloads/Lockpick_RCM.bin is missing or old!#\n");
 	}
 
-	lv_obj_set_style(label_txt2, &hint_small_style);
-	lv_obj_align(label_txt2, btn, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
+	_create_group_sep(h1);
 
-	static lv_style_t line_style;
-	lv_style_copy(&line_style, th->line.decor);
-	line_style.line.color = LV_COLOR_HEX(theme_bg_color ? (theme_bg_color + 0x171717) : 0x343434);
+	// Create HW info and KFuses buttons.
+	row = _create_btn_row(h1);
+	_create_tab_btn(row, SYMBOL_CIRCUIT"  HW & Fuses", _create_window_hw_info_status);
+	_create_tab_btn(row, SYMBOL_SHUFFLE"  KFuses", _kfuse_dump_window_action);
 
-	line_sep = lv_line_create(h1, line_sep);
-	lv_obj_align(line_sep, label_txt2, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 16);
-	lv_line_set_style(line_sep, &line_style);
-
-	// Create HW info button.
-	lv_obj_t *btn3 = lv_btn_create(h1, btn);
-	label_btn = lv_label_create(btn3, NULL);
-	lv_btn_set_fit(btn3, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_CIRCUIT"  HW & Fuses");
-	lv_obj_align(btn3, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 2);
-	lv_btn_set_action(btn3, LV_BTN_ACTION_CLICK, _create_window_hw_info_status);
-
-	// Create KFuses button.
-	lv_obj_t *btn4 = lv_btn_create(h1, btn);
-	label_btn = lv_label_create(btn4, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_SHUFFLE"  KFuses");
-	lv_obj_align(btn4, btn3, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI * 46 / 100, 0);
-	lv_btn_set_action(btn4, LV_BTN_ACTION_CLICK, _kfuse_dump_window_action);
-
-	lv_obj_t *label_txt4 = lv_label_create(h1, NULL);
-	lv_label_set_recolor(label_txt4, true);
-	lv_label_set_static_text(label_txt4,
+	nyx_hint_create(h1,
 		"View and dump the cached #C7EA46 Fuses# and #C7EA46 KFuses#.\n"
 		"Fuses contain info about the SoC/SKU and KFuses HDCP keys.\n"
 		"You can also see info about #C7EA46 DRAM#, #C7EA46 Screen# and #C7EA46 Touch panel#.");
-	lv_obj_set_style(label_txt4, &hint_small_style);
-	lv_obj_align(label_txt4, btn3, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 
 	// Create Storage & Battery Info container.
-	lv_obj_t *h2 = lv_cont_create(parent, NULL);
-	lv_cont_set_style(h2, &h_style);
-	lv_cont_set_fit(h2, false, true);
-	lv_obj_set_width(h2, (LV_HOR_RES / 9) * 4);
-	lv_obj_set_click(h2, false);
-	lv_cont_set_layout(h2, LV_LAYOUT_OFF);
-	lv_obj_align(h2, h1, LV_ALIGN_OUT_RIGHT_TOP, 0, 0);
+	lv_obj_t *h2 = nyx_section_create(parent, "Storage & Battery Info", (LV_HOR_RES / 9) * 4);
 
-	label_sep = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_sep, "");
+	// Create eMMC and microSD buttons.
+	row = _create_btn_row(h2);
+	_create_tab_btn(row, SYMBOL_CHIP"  eMMC", _create_window_emmc_info_status);
+	_create_tab_btn(row, SYMBOL_SD"  microSD", _create_window_sdcard_info_status);
 
-	lv_obj_t *label_txt3 = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_txt3, "Storage & Battery Info");
-	lv_obj_set_style(label_txt3, th->label.prim);
-	lv_obj_align(label_txt3, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, 0);
-
-	line_sep = lv_line_create(h2, line_sep);
-	lv_obj_align(line_sep, label_txt3, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 2), LV_DPI / 8);
-	lv_line_set_style(line_sep, th->line.decor);
-
-	// Create eMMC button.
-	lv_obj_t *btn5 = lv_btn_create(h2, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn5, LV_BTN_STYLE_REL, &btn_transp_rel);
-		lv_btn_set_style(btn5, LV_BTN_STYLE_PR, &btn_transp_pr);
-	}
-	label_btn = lv_label_create(btn5, NULL);
-	lv_btn_set_fit(btn5, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_CHIP"  eMMC  ");
-	lv_obj_align(btn5, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 2, LV_DPI / 4);
-	lv_btn_set_action(btn5, LV_BTN_ACTION_CLICK, _create_window_emmc_info_status);
-
-	// Create microSD button.
-	lv_obj_t *btn6 = lv_btn_create(h2, btn);
-	label_btn = lv_label_create(btn6, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_SD"  microSD ");
-	lv_obj_align(btn6, btn5, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI * 3 / 4, 0);
-	lv_btn_set_action(btn6, LV_BTN_ACTION_CLICK, _create_window_sdcard_info_status);
-
-	lv_obj_t *label_txt5 = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_txt5, true);
-	lv_label_set_static_text(label_txt5,
+	nyx_hint_create(h2,
 		"View info about the eMMC or microSD and their partition list.\n"
 		"Additionally you can benchmark read speeds.");
-	lv_obj_set_style(label_txt5, &hint_small_style);
-	lv_obj_align(label_txt5, btn5, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 
-	line_sep = lv_line_create(h2, line_sep);
-	lv_obj_align(line_sep, label_txt5, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 2);
-	lv_line_set_style(line_sep, &line_style);
+	_create_group_sep(h2);
 
-	// Create Battery button.
-	lv_obj_t *btn7 = lv_btn_create(h2, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn7, LV_BTN_STYLE_REL, &btn_transp_rel);
-		lv_btn_set_style(btn7, LV_BTN_STYLE_PR, &btn_transp_pr);
-	}
-	label_btn = lv_label_create(btn7, NULL);
-	lv_btn_set_fit(btn7, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_BATTERY_FULL"  Battery");
-	lv_obj_align(btn7, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 2);
-	lv_btn_set_action(btn7, LV_BTN_ACTION_CLICK, _create_window_battery_status);
+	// Create Battery and Controllers buttons.
+	row = _create_btn_row(h2);
+	_create_tab_btn(row, SYMBOL_BATTERY_FULL"  Battery", _create_window_battery_status);
+	_create_tab_btn(row, SYMBOL_KEYBOARD"  Controllers", _create_window_controllers_status);
 
-	lv_obj_t *label_txt6 = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_txt6, true);
-	lv_label_set_static_text(label_txt6,
+	nyx_hint_create(h2,
 		"View battery, charger, Joy-Con and Bluetooth controller info.\n"
 		"Additionally you can dump battery charger's registers.\n");
-	lv_obj_set_style(label_txt6, &hint_small_style);
-	lv_obj_align(label_txt6, btn7, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
-
-	// Create Controllers button.
-	lv_obj_t *btn8 = lv_btn_create(h2, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn8, LV_BTN_STYLE_REL, &btn_transp_rel);
-		lv_btn_set_style(btn8, LV_BTN_STYLE_PR, &btn_transp_pr);
-	}
-	label_btn = lv_label_create(btn8, NULL);
-	lv_btn_set_fit(btn8, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_KEYBOARD"  Controllers");
-	// Right align with the microSD button so it stays inside the column.
-	lv_obj_set_pos(btn8, lv_obj_get_x(btn6) + lv_obj_get_width(btn6) - lv_obj_get_width(btn8), lv_obj_get_y(btn7));
-	lv_btn_set_action(btn8, LV_BTN_ACTION_CLICK, _create_window_controllers_status);
 }

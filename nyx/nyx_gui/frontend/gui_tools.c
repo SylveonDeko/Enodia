@@ -17,6 +17,7 @@
  */
 
 #include <stdlib.h>
+#include <string.h>
 
 #include <bdk.h>
 #include <usb/usb_hekate.h>
@@ -41,22 +42,9 @@ static void _run_ums_type(u8 type);
 
 extern char *emmcsn_path_impl(char *path, char *sub_dir, char *filename, sdmmc_storage_t *storage);
 
-static lv_obj_t *_create_container(lv_obj_t *parent)
+static lv_obj_t *_create_container(lv_obj_t *parent, const char *title)
 {
-	static lv_style_t h_style;
-	lv_style_copy(&h_style, &lv_style_transp);
-	h_style.body.padding.inner = 0;
-	h_style.body.padding.hor = LV_DPI - (LV_DPI / 4);
-	h_style.body.padding.ver = LV_DPI / 6;
-
-	lv_obj_t *h1 = lv_cont_create(parent, NULL);
-	lv_cont_set_style(h1, &h_style);
-	lv_cont_set_fit(h1, false, true);
-	lv_obj_set_width(h1, (LV_HOR_RES / 9) * 4);
-	lv_obj_set_click(h1, false);
-	lv_cont_set_layout(h1, LV_LAYOUT_OFF);
-
-	return h1;
+	return nyx_section_create(parent, title, (LV_HOR_RES / 9) * 4);
 }
 
 bool get_set_autorcm_status(bool toggle)
@@ -136,56 +124,38 @@ out:
 	return enabled;
 }
 
-static lv_res_t _create_mbox_autorcm_status(lv_obj_t *btn)
+static lv_result_t _create_mbox_autorcm_status(lv_obj_t *btn)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char * mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
 
 	bool enabled = get_set_autorcm_status(true);
 
 	if (enabled)
 	{
-		lv_mbox_set_text(mbox,
+		nyx_mbox_create(
 			"AutoRCM is now #C7EA46 ENABLED!#\n\n"
 			"You can now automatically enter RCM by only pressing #FF8000 POWER#.\n"
-			"Use the AutoRCM button here again if you want to remove it later on.");
+			"Use the AutoRCM button here again if you want to remove it later on.",
+			mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
 	}
 	else
 	{
-		lv_mbox_set_text(mbox,
+		nyx_mbox_create(
 			"AutoRCM is now #FF8000 DISABLED!#\n\n"
-			"The boot process is now normal and you need the #FF8000 VOL+# + #FF8000 HOME# (jig) combo to enter RCM.\n");
+			"The boot process is now normal and you need the #FF8000 VOL+# + #FF8000 HOME# (jig) combo to enter RCM.\n",
+			mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
 	}
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	if (enabled)
-		lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
-	else
-		lv_btn_set_state(btn, LV_BTN_STATE_REL);
+	lv_obj_set_checked(btn, enabled);
 	nyx_generic_onoff_toggle(btn);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_hid(usb_ctxt_t *usbs)
+static lv_result_t _create_mbox_hid(usb_ctxt_t *usbs)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char *mbox_btn_map_dis[] = { "\251", "\262Close", "\251", "" };
 	static const char *mbox_btn_map[] = { "\251", "\222Close", "\251", "" };
-	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
 
 	char *txt_buf = malloc(SZ_4K);
 
@@ -196,43 +166,32 @@ static lv_res_t _create_mbox_hid(usb_ctxt_t *usbs)
 	else
 		strcat(txt_buf, "Touchpad");
 
-	lv_mbox_set_text(mbox, txt_buf);
+	lv_obj_t *mbox = nyx_mbox_create(txt_buf, NULL, NULL, LV_HOR_RES / 9 * 5);
 	free(txt_buf);
 
-	lv_obj_t *lbl_status = lv_label_create(mbox, NULL);
-	lv_label_set_recolor(lbl_status, true);
-	lv_label_set_text(lbl_status, " ");
+	lv_obj_t *lbl_status = nyx_label_create(nyx_mbox_get_content(mbox), " ");
 	usbs->label = (void *)lbl_status;
 
-	lv_obj_t *lbl_tip = lv_label_create(mbox, NULL);
-	lv_label_set_recolor(lbl_tip, true);
-	lv_label_set_static_text(lbl_tip, "Note: To end it, press #C7EA46 L3# + #C7EA46 HOME# or remove the cable.");
-	lv_obj_set_style(lbl_tip, &hint_small_style);
+	lv_obj_t *lbl_tip = nyx_hint_create(nyx_mbox_get_content(mbox),
+		"Note: To end it, press #C7EA46 L3# + #C7EA46 HOME# or remove the cable.");
+	lv_obj_set_style_text_align(lbl_tip, LV_TEXT_ALIGN_CENTER, 0);
 
-	lv_mbox_add_btns(mbox, mbox_btn_map_dis, nyx_mbox_action);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
+	nyx_mbox_add_btns(mbox, mbox_btn_map_dis, NULL);
+	manual_system_maintenance(true);
 
 	nyx_usb_ctrl_stop();
 	usb_device_gadget_hid(usbs);
 	nyx_usb_ctrl_start();
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
+	nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
+static lv_result_t _create_mbox_ums(usb_ctxt_t *usbs)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char *mbox_btn_map_dis[] = { "\251", "\262Close", "\251", "" };
 	static const char *mbox_btn_map[] = { "\251", "\222Close", "\251", "" };
-	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
 
 	char *txt_buf = malloc(SZ_4K);
 
@@ -272,44 +231,38 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 		}
 	}
 
-	lv_mbox_set_text(mbox, txt_buf);
+	lv_obj_t *mbox = nyx_mbox_create(txt_buf, NULL, NULL, LV_HOR_RES / 9 * 5);
 	free(txt_buf);
 
-	lv_obj_t *lbl_status = lv_label_create(mbox, NULL);
-	lv_label_set_recolor(lbl_status, true);
-	lv_label_set_text(lbl_status, " ");
+	lv_obj_t *lbl_status = nyx_label_create(nyx_mbox_get_content(mbox), " ");
 	usbs->label = (void *)lbl_status;
 
-	lv_obj_t *lbl_tip = lv_label_create(mbox, NULL);
-	lv_label_set_recolor(lbl_tip, true);
+	lv_obj_t *lbl_tip = nyx_hint_create(nyx_mbox_get_content(mbox), NULL);
 	if (!usbs->ro)
 	{
 		if (usbs->type == MMC_SD)
 		{
-			lv_label_set_static_text(lbl_tip,
+			lv_label_set_text_static(lbl_tip,
 				"Note: To end it, #C7EA46 safely eject# from inside the OS.\n"
 				"#FFDD00 DO NOT remove the cable!#");
 		}
 		else
 		{
-			lv_label_set_static_text(lbl_tip,
+			lv_label_set_text_static(lbl_tip,
 				"Note: To end it, #C7EA46 safely eject# from inside the OS.\n"
 				"#FFDD00 If it's not mounted, you might need to remove the cable!#");
 		}
 	}
 	else
 	{
-		lv_label_set_static_text(lbl_tip,
+		lv_label_set_text_static(lbl_tip,
 			"Note: To end it, #C7EA46 safely eject# from inside the OS\n"
 			"or by removing the cable!#");
 	}
-	lv_label_set_align(lbl_tip, LV_LABEL_ALIGN_CENTER);
-	lv_obj_set_style(lbl_tip, &hint_small_style);
+	lv_obj_set_style_text_align(lbl_tip, LV_TEXT_ALIGN_CENTER, 0);
 
-	lv_mbox_add_btns(mbox, mbox_btn_map_dis, nyx_mbox_action);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
+	nyx_mbox_add_btns(mbox, mbox_btn_map_dis, NULL);
+	manual_system_maintenance(true);
 
 	// Dim backlight.
 	display_backlight_brightness(20, 1000);
@@ -320,9 +273,9 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	// Restore backlight.
 	display_backlight_brightness(h_cfg.backlight - 20, 1000);
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
+	nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 
-	ums_mbox = dark_bg;
+	ums_mbox = mbox;
 
 	switch (usbs->action)
 	{
@@ -350,43 +303,32 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	case UMS_ACTION_UMS:
 		usb_msc_emmc_read_only = usbs->action_arg & HEKATE_USB_UMS_RO;
 		_run_ums_type(usbs->action_arg & ~HEKATE_USB_UMS_RO);
-		return LV_RES_OK;
+		return LV_RESULT_OK;
 	}
 
 	nyx_usb_ctrl_start();
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_ums_error(int error)
+static lv_result_t _create_mbox_ums_error(int error)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char *mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
 
 	switch (error)
 	{
 	case 1:
-		lv_mbox_set_text(mbox, "#FF8000 USB Mass Storage#\n\n#FFFF00 Error mounting SD Card!#");
+		nyx_mbox_create("#FF8000 USB Mass Storage#\n\n#FFFF00 Error mounting SD Card!#", mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
 		break;
 	case 2:
-		lv_mbox_set_text(mbox, "#FF8000 USB Mass Storage#\n\n#FFFF00 No emuMMC found active!#");
+		nyx_mbox_create("#FF8000 USB Mass Storage#\n\n#FFFF00 No emuMMC found active!#", mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
 		break;
 	case 3:
-		lv_mbox_set_text(mbox, "#FF8000 USB Mass Storage#\n\n#FFFF00 Active emuMMC is not partition based!#");
+		nyx_mbox_create("#FF8000 USB Mass Storage#\n\n#FFFF00 Active emuMMC is not partition based!#", mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
 		break;
 	}
 
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
 static void usb_gadget_set_text(void *lbl, const char *text)
@@ -395,7 +337,7 @@ static void usb_gadget_set_text(void *lbl, const char *text)
 	manual_system_maintenance(true);
 }
 
-static lv_res_t _action_hid_jc(lv_obj_t *btn)
+static lv_result_t _action_hid_jc(lv_obj_t *btn)
 {
 	// Reduce BPMP, RAM and backlight and power off SDMMC1 to conserve power.
 	sd_end();
@@ -415,35 +357,10 @@ static lv_res_t _action_hid_jc(lv_obj_t *btn)
 	bpmp_clk_rate_relaxed(false);
 	display_backlight_brightness(h_cfg.backlight - 20, 1000);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-/*
-static lv_res_t _action_hid_touch(lv_obj_t *btn)
-{
-	// Reduce BPMP, RAM and backlight and power off SDMMC1 to conserve power.
-	sd_end();
-	minerva_change_freq(FREQ_800);
-	bpmp_clk_rate_relaxed(true);
-	display_backlight_brightness(10, 1000);
-
-	usb_ctxt_t usbs;
-	usbs.type = USB_HID_TOUCHPAD;
-	usbs.system_maintenance = &manual_system_maintenance;
-	usbs.set_text = &usb_gadget_set_text;
-
-	_create_mbox_hid(&usbs);
-
-	// Restore BPMP, RAM and backlight.
-	minerva_change_freq(FREQ_1600);
-	bpmp_clk_rate_relaxed(false);
-	display_backlight_brightness(h_cfg.backlight - 20, 1000);
-
-	return LV_RES_OK;
-}
-*/
-
-lv_res_t action_ums_sd(lv_obj_t *btn)
+lv_result_t action_ums_sd(lv_obj_t *btn)
 {
 	usb_ctxt_t usbs;
 	usbs.type = MMC_SD;
@@ -456,13 +373,13 @@ lv_res_t action_ums_sd(lv_obj_t *btn)
 
 	_create_mbox_ums(&usbs);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _action_ums_emmc_boot0(lv_obj_t *btn)
+static lv_result_t _action_ums_emmc_boot0(lv_obj_t *btn)
 {
 	if (!nyx_emmc_check_battery_enough())
-		return LV_RES_OK;
+		return LV_RESULT_OK;
 
 	usb_ctxt_t usbs;
 	usbs.type = MMC_EMMC;
@@ -475,13 +392,13 @@ static lv_res_t _action_ums_emmc_boot0(lv_obj_t *btn)
 
 	_create_mbox_ums(&usbs);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _action_ums_emmc_boot1(lv_obj_t *btn)
+static lv_result_t _action_ums_emmc_boot1(lv_obj_t *btn)
 {
 	if (!nyx_emmc_check_battery_enough())
-		return LV_RES_OK;
+		return LV_RESULT_OK;
 
 	usb_ctxt_t usbs;
 	usbs.type = MMC_EMMC;
@@ -494,13 +411,13 @@ static lv_res_t _action_ums_emmc_boot1(lv_obj_t *btn)
 
 	_create_mbox_ums(&usbs);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _action_ums_emmc_gpp(lv_obj_t *btn)
+static lv_result_t _action_ums_emmc_gpp(lv_obj_t *btn)
 {
 	if (!nyx_emmc_check_battery_enough())
-		return LV_RES_OK;
+		return LV_RESULT_OK;
 
 	usb_ctxt_t usbs;
 	usbs.type = MMC_EMMC;
@@ -513,13 +430,13 @@ static lv_res_t _action_ums_emmc_gpp(lv_obj_t *btn)
 
 	_create_mbox_ums(&usbs);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _action_ums_emuemmc_boot0(lv_obj_t *btn)
+static lv_result_t _action_ums_emuemmc_boot0(lv_obj_t *btn)
 {
 	if (!nyx_emmc_check_battery_enough())
-		return LV_RES_OK;
+		return LV_RESULT_OK;
 
 	usb_ctxt_t usbs;
 
@@ -560,13 +477,13 @@ static lv_res_t _action_ums_emuemmc_boot0(lv_obj_t *btn)
 		_create_mbox_ums(&usbs);
 	}
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _action_ums_emuemmc_boot1(lv_obj_t *btn)
+static lv_result_t _action_ums_emuemmc_boot1(lv_obj_t *btn)
 {
 	if (!nyx_emmc_check_battery_enough())
-		return LV_RES_OK;
+		return LV_RESULT_OK;
 
 	usb_ctxt_t usbs;
 
@@ -607,13 +524,13 @@ static lv_res_t _action_ums_emuemmc_boot1(lv_obj_t *btn)
 		_create_mbox_ums(&usbs);
 	}
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _action_ums_emuemmc_gpp(lv_obj_t *btn)
+static lv_result_t _action_ums_emuemmc_gpp(lv_obj_t *btn)
 {
 	if (!nyx_emmc_check_battery_enough())
-		return LV_RES_OK;
+		return LV_RESULT_OK;
 
 	usb_ctxt_t usbs;
 
@@ -663,7 +580,7 @@ static lv_res_t _action_ums_emuemmc_gpp(lv_obj_t *btn)
 		_create_mbox_ums(&usbs);
 	}
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
 static void _run_ums_type(u8 type)
@@ -708,22 +625,15 @@ void nyx_run_ums(void *param)
 }
 
 static usb_ctxt_t usb_ctrl_ctxt;
-static lv_task_t *usb_ctrl_task;
+static lv_timer_t *usb_ctrl_task;
 
 static void _usb_ctrl_set_text(void *lbl, const char *text)
 {
 	nyx_status_bar_usb(text[0] ? 2 : 1);
 }
 
-static void _usb_ctrl_poll(void *param)
+static void _ctrl_action(u32 action, u32 arg)
 {
-	if (!usb_device_gadget_ctrl_poll(&usb_ctrl_ctxt))
-		return;
-
-	u32 action = usb_ctrl_ctxt.action;
-	u32 arg    = usb_ctrl_ctxt.action_arg;
-	usb_ctrl_ctxt.action = UMS_ACTION_NONE;
-
 	switch (action)
 	{
 	case UMS_ACTION_REBOOT:
@@ -759,9 +669,43 @@ static void _usb_ctrl_poll(void *param)
 	}
 }
 
+static void _usb_ctrl_poll(void *param)
+{
+	if (usb_device_gadget_ctrl_poll(&usb_ctrl_ctxt))
+	{
+		u32 action = usb_ctrl_ctxt.action;
+		usb_ctrl_ctxt.action = UMS_ACTION_NONE;
+		_ctrl_action(action, usb_ctrl_ctxt.action_arg);
+		return;
+	}
+
+	if (usb_device_gadget_ctrl_uart_poll(&usb_ctrl_ctxt))
+	{
+		u32 action = usb_ctrl_ctxt.action;
+		usb_ctrl_ctxt.action = UMS_ACTION_NONE;
+		_ctrl_action(action, usb_ctrl_ctxt.action_arg);
+	}
+}
+
+static void _uart_ctrl_start()
+{
+	if (!n_cfg.uart_ctrl)
+		return;
+
+	gpio_config(GPIO_PORT_G, GPIO_PIN_0, GPIO_MODE_SPIO);
+	pinmux_config_uart(UART_B);
+	clock_enable_uart(UART_B);
+	uart_init(UART_B, 115200, UART_AO_TX_AO_RX);
+	usb_device_gadget_ctrl_uart_start(UART_B);
+}
+
 void nyx_usb_ctrl_start()
 {
-	if (!n_cfg.usb_ctrl || !usb_device_gadget_ctrl_supported())
+	bool usb = n_cfg.usb_ctrl && usb_device_gadget_ctrl_supported();
+
+	usb_device_gadget_ctrl_set_debug(0x100 | (n_cfg.uart_ctrl << 4) | n_cfg.usb_ctrl);
+
+	if (!usb && !n_cfg.uart_ctrl)
 		return;
 
 	if (!sd_mount())
@@ -775,205 +719,107 @@ void nyx_usb_ctrl_start()
 	usb_ctrl_ctxt.label    = NULL;
 	usb_ctrl_ctxt.set_text = _usb_ctrl_set_text;
 
-	if (usb_device_gadget_ctrl_start(&usb_ctrl_ctxt))
+	_uart_ctrl_start();
+
+	if (usb && usb_device_gadget_ctrl_start(&usb_ctrl_ctxt))
+		usb = false;
+
+	if (!usb && !n_cfg.uart_ctrl)
 		return;
 
 	if (!usb_ctrl_task)
-		usb_ctrl_task = lv_task_create(_usb_ctrl_poll, 1, LV_TASK_PRIO_LOW, NULL);
+		usb_ctrl_task = nyx_task_create(_usb_ctrl_poll, 1, NULL);
 }
 
 void nyx_usb_ctrl_stop()
 {
 	if (usb_ctrl_task)
 	{
-		lv_task_del(usb_ctrl_task);
+		nyx_task_del(usb_ctrl_task);
 		usb_ctrl_task = NULL;
 	}
 
 	usb_device_gadget_ctrl_end();
+	usb_device_gadget_ctrl_uart_end();
 	nyx_status_bar_usb(0);
 }
 
-static lv_res_t _emmc_read_only_toggle(lv_obj_t *btn)
+static lv_result_t _emmc_read_only_toggle(lv_obj_t *btn)
 {
 	nyx_generic_onoff_toggle(btn);
 
-	usb_msc_emmc_read_only = lv_btn_get_state(btn) & LV_BTN_STATE_TGL_REL ? 1 : 0;
+	usb_msc_emmc_read_only = lv_obj_is_checked(btn);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_window_usb_tools(lv_obj_t *parent)
+static lv_obj_t *_create_btn_row(lv_obj_t *parent)
+{
+	lv_obj_t *row = nyx_cont_create(parent);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(row, LV_DPI / 10, 0);
+
+	return row;
+}
+
+static lv_result_t _create_window_usb_tools(lv_obj_t *parent)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_USB" USB Tools", NULL);
-
-	static lv_style_t h_style;
-	lv_style_copy(&h_style, &lv_style_transp);
-	h_style.body.padding.inner = 0;
-	h_style.body.padding.hor = LV_DPI - (LV_DPI / 4);
-	h_style.body.padding.ver = LV_DPI / 9;
+	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(win, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_top(win, LV_DPI / 4, 0);
 
 	// Create USB Mass Storage container.
-	lv_obj_t *h1 = lv_cont_create(win, NULL);
-	lv_cont_set_style(h1, &h_style);
-	lv_cont_set_fit(h1, false, true);
-	lv_obj_set_width(h1, (LV_HOR_RES / 9) * 5);
-	lv_obj_set_click(h1, false);
-	lv_cont_set_layout(h1, LV_LAYOUT_OFF);
-
-	lv_obj_t *label_sep = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_sep, "");
-
-	lv_obj_t *label_txt = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_txt, "USB Mass Storage");
-	lv_obj_set_style(label_txt, lv_theme_get_current()->label.prim);
-	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
-
-	lv_obj_t *line_sep = lv_line_create(h1, NULL);
-	static const lv_point_t line_pp[] = { {0, 0}, { LV_HOR_RES - (LV_DPI - (LV_DPI / 4)) * 2, 0} };
-	lv_line_set_points(line_sep, line_pp, 2);
-	lv_line_set_style(line_sep, lv_theme_get_current()->line.decor);
-	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+	lv_obj_t *h1 = nyx_section_create(win, "USB Mass Storage", (LV_HOR_RES / 9) * 5);
 
 	// Create SD UMS button.
-	lv_obj_t *btn1 = lv_btn_create(h1, NULL);
-	lv_obj_t *label_btn = lv_label_create(btn1, NULL);
-	lv_btn_set_fit(btn1, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_SD"  SD Card");
+	nyx_btn_create(h1, SYMBOL_SD"  SD Card", action_ums_sd);
 
-	lv_obj_align(btn1, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
-	lv_btn_set_action(btn1, LV_BTN_ACTION_CLICK, action_ums_sd);
-
-	lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
-	lv_label_set_recolor(label_txt2, true);
-	lv_label_set_static_text(label_txt2,
+	nyx_hint_create(h1,
 		"Allows you to mount the SD Card to a PC/Phone.\n"
 		"#C7EA46 All operating systems are supported. Access is# #FF8000 Read/Write.#");
 
-	lv_obj_set_style(label_txt2, &hint_small_style);
-	lv_obj_align(label_txt2, btn1, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
+	// Create RAW GPP, BOOT0 and BOOT1 buttons.
+	lv_obj_t *row = _create_btn_row(h1);
+	lv_obj_set_style_margin_top(row, LV_DPI / 5, 0);
+	nyx_btn_create(row, SYMBOL_CHIP"  eMMC RAW GPP", _action_ums_emmc_gpp);
+	nyx_btn_create(row, "BOOT0", _action_ums_emmc_boot0);
+	nyx_btn_create(row, "BOOT1", _action_ums_emmc_boot1);
 
-	// Create RAW GPP button.
-	lv_obj_t *btn_gpp = lv_btn_create(h1, btn1);
-	label_btn = lv_label_create(btn_gpp, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_CHIP"  eMMC RAW GPP");
-	lv_obj_align(btn_gpp, label_txt2, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn_gpp, LV_BTN_ACTION_CLICK, _action_ums_emmc_gpp);
+	// Create emuMMC RAW GPP, BOOT0 and BOOT1 buttons.
+	row = _create_btn_row(h1);
+	nyx_btn_create(row, SYMBOL_MODULES_ALT"  emu RAW GPP", _action_ums_emuemmc_gpp);
+	nyx_btn_create(row, "BOOT0", _action_ums_emuemmc_boot0);
+	nyx_btn_create(row, "BOOT1", _action_ums_emuemmc_boot1);
 
-	// Create BOOT0 button.
-	lv_obj_t *btn_boot0 = lv_btn_create(h1, btn1);
-	label_btn = lv_label_create(btn_boot0, NULL);
-	lv_label_set_static_text(label_btn, "BOOT0");
-	lv_obj_align(btn_boot0, btn_gpp, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 10, 0);
-	lv_btn_set_action(btn_boot0, LV_BTN_ACTION_CLICK, _action_ums_emmc_boot0);
-
-	// Create BOOT1 button.
-	lv_obj_t *btn_boot1 = lv_btn_create(h1, btn1);
-	label_btn = lv_label_create(btn_boot1, NULL);
-	lv_label_set_static_text(label_btn, "BOOT1");
-	lv_obj_align(btn_boot1, btn_boot0, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 10, 0);
-	lv_btn_set_action(btn_boot1, LV_BTN_ACTION_CLICK, _action_ums_emmc_boot1);
-
-	// Create emuMMC RAW GPP button.
-	lv_obj_t *btn_emu_gpp = lv_btn_create(h1, btn1);
-	label_btn = lv_label_create(btn_emu_gpp, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_MODULES_ALT"  emu RAW GPP");
-	lv_obj_align(btn_emu_gpp, btn_gpp, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn_emu_gpp, LV_BTN_ACTION_CLICK, _action_ums_emuemmc_gpp);
-
-	// Create emuMMC BOOT0 button.
-	lv_obj_t *btn_emu_boot0 = lv_btn_create(h1, btn1);
-	label_btn = lv_label_create(btn_emu_boot0, NULL);
-	lv_label_set_static_text(label_btn, "BOOT0");
-	lv_obj_align(btn_emu_boot0, btn_boot0, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn_emu_boot0, LV_BTN_ACTION_CLICK, _action_ums_emuemmc_boot0);
-
-	// Create emuMMC BOOT1 button.
-	lv_obj_t *btn_emu_boot1 = lv_btn_create(h1, btn1);
-	label_btn = lv_label_create(btn_emu_boot1, NULL);
-	lv_label_set_static_text(label_btn, "BOOT1");
-	lv_obj_align(btn_emu_boot1, btn_boot1, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn_emu_boot1, LV_BTN_ACTION_CLICK, _action_ums_emuemmc_boot1);
-
-	label_txt2 = lv_label_create(h1, NULL);
-	lv_label_set_recolor(label_txt2, true);
-	lv_label_set_static_text(label_txt2,
+	row = _create_btn_row(h1);
+	nyx_hint_create(row,
 		"Allows you to mount the eMMC/emuMMC.\n"
 		"#C7EA46 Default access is# #FF8000 read-only.#");
-	lv_obj_set_style(label_txt2, &hint_small_style);
-	lv_obj_align(label_txt2, btn_emu_gpp, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 
-	lv_obj_t *h_write = lv_cont_create(win, NULL);
-	lv_cont_set_style(h_write, &h_style);
-	lv_cont_set_fit(h_write, false, true);
+	lv_obj_t *h_write = nyx_cont_create(row);
 	lv_obj_set_width(h_write, (LV_HOR_RES / 9) * 2);
-	lv_obj_set_click(h_write, false);
-	lv_cont_set_layout(h_write, LV_LAYOUT_OFF);
-	lv_obj_align(h_write, label_txt2, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 10, 0);
 
 	// Create read/write access button.
-	lv_obj_t *btn_write_access = lv_btn_create(h_write, NULL);
-	nyx_create_onoff_button(lv_theme_get_current(), h_write,
-		btn_write_access, SYMBOL_EDIT" Read-Only", _emmc_read_only_toggle, false);
+	lv_obj_t *btn_write_access = lv_button_create(h_write);
+	nyx_create_onoff_button(h_write, btn_write_access, SYMBOL_EDIT" Read-Only", _emmc_read_only_toggle, false);
 	if (!n_cfg.ums_emmc_rw)
-		lv_btn_set_state(btn_write_access, LV_BTN_STATE_TGL_REL);
+		lv_obj_set_checked(btn_write_access, true);
 	_emmc_read_only_toggle(btn_write_access);
 
 	// Create USB Input Devices container.
-	lv_obj_t *h2 = lv_cont_create(win, NULL);
-	lv_cont_set_style(h2, &h_style);
-	lv_cont_set_fit(h2, false, true);
-	lv_obj_set_width(h2, (LV_HOR_RES / 9) * 3);
-	lv_obj_set_click(h2, false);
-	lv_cont_set_layout(h2, LV_LAYOUT_OFF);
-	lv_obj_align(h2, h1, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI * 17 / 29, 0);
-
-	label_sep = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_sep, "");
-
-	lv_obj_t *label_txt3 = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_txt3, "USB Input Devices");
-	lv_obj_set_style(label_txt3, lv_theme_get_current()->label.prim);
-	lv_obj_align(label_txt3, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 4 / 21);
-
-	line_sep = lv_line_create(h2, line_sep);
-	lv_obj_align(line_sep, label_txt3, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+	lv_obj_t *h2 = nyx_section_create(win, "USB Input Devices", (LV_HOR_RES / 9) * 3);
 
 	// Create Gamepad button.
-	lv_obj_t *btn3 = lv_btn_create(h2, NULL);
-	label_btn = lv_label_create(btn3, NULL);
-	lv_btn_set_fit(btn3, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_CIRCUIT"  Gamepad");
-	lv_obj_align(btn3, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
-	lv_btn_set_action(btn3, LV_BTN_ACTION_CLICK, _action_hid_jc);
+	nyx_btn_create(h2, SYMBOL_CIRCUIT"  Gamepad", _action_hid_jc);
 
-	lv_obj_t *label_txt4 = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_txt4, true);
-	lv_label_set_static_text(label_txt4,
+	nyx_hint_create(h2,
 		"Plug-in the Joy-Con and convert the device\n"
 		"into a gamepad for PC or Phone.\n"
 		"#C7EA46 Needs both Joy-Con in order to function.#");
 
-	lv_obj_set_style(label_txt4, &hint_small_style);
-	lv_obj_align(label_txt4, btn3, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
-/*
-	// Create Touchpad button.
-	lv_obj_t *btn4 = lv_btn_create(h2, btn1);
-	label_btn = lv_label_create(btn4, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_KEYBOARD"  Touchpad");
-	lv_obj_align(btn4, label_txt4, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn4, LV_BTN_ACTION_CLICK, _action_hid_touch);
-	lv_btn_set_state(btn4, LV_BTN_STATE_INA);
-
-	label_txt4 = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_txt4, true);
-	lv_label_set_static_text(label_txt4,
-		"Control the PC via the device\'s touchscreen.\n"
-		"#C7EA46 Two fingers tap acts like a# #FF8000 Right click##C7EA46 .#\n");
-	lv_obj_set_style(label_txt4, &hint_small_style);
-	lv_obj_align(label_txt4, btn4, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
-*/
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
 static int _fix_attributes(lv_obj_t *lb_val, char *path, u32 *total)
@@ -1056,50 +902,44 @@ out:
 	return res;
 }
 
-static lv_res_t _create_window_unset_abit_tool(lv_obj_t *btn)
+static lv_obj_t *_create_text_label(lv_obj_t *parent)
+{
+	lv_obj_t *label = nyx_label_create(parent, NULL);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_width(label, LV_PCT(100));
+
+	return label;
+}
+
+static lv_result_t _create_window_unset_abit_tool(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_COPY" Fix Archive Bit (All folders)", NULL);
+	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(win, LV_DPI / 4, 0);
 
 	// Disable buttons.
 	nyx_window_toggle_buttons(win, true);
 
-	lv_obj_t *desc = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc, LV_HOR_RES * 10 / 11, LV_VER_RES - (LV_DPI * 11 / 7) * 4);
-
-	lv_obj_t * lb_desc = lv_label_create(desc, NULL);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc, true);
+	lv_obj_t *lb_desc = _create_text_label(win);
 
 	if (sd_mount())
-	{
 		lv_label_set_text(lb_desc, "#FFDD00 Failed to init SD!#");
-		lv_obj_set_width(lb_desc, lv_obj_get_width(desc));
-	}
 	else
 	{
 		lv_label_set_text(lb_desc, "#00DDFF Traversing all SD card files!#\nThis may take some time...");
-		lv_obj_set_width(lb_desc, lv_obj_get_width(desc));
 
-		lv_obj_t *val = lv_cont_create(win, NULL);
-		lv_obj_set_size(val, LV_HOR_RES * 10 / 11, LV_VER_RES - (LV_DPI * 11 / 7) * 4);
-
-		lv_obj_t * lb_val = lv_label_create(val, lb_desc);
+		lv_obj_t *lb_val = _create_text_label(win);
+		lv_label_set_text(lb_val, "");
 
 		char *path = malloc(0x1000);
 		path[0] = 0;
-
-		lv_label_set_text(lb_val, "");
-		lv_obj_set_width(lb_val, lv_obj_get_width(val));
-		lv_obj_align(val, desc, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 0);
 
 		u32 total[4] = { 0 };
 		_fix_attributes(lb_val, path, total);
 
 		sd_unmount();
 
-		lv_obj_t *desc2 = lv_cont_create(win, NULL);
-		lv_obj_set_size(desc2, LV_HOR_RES * 10 / 11, LV_VER_RES - (LV_DPI * 11 / 7) * 4);
-		lv_obj_t * lb_desc2 = lv_label_create(desc2, lb_desc);
+		lv_obj_t *lb_desc2 = _create_text_label(win);
 
 		char *txt_buf = malloc(0x500);
 
@@ -1117,54 +957,44 @@ static lv_res_t _create_window_unset_abit_tool(lv_obj_t *btn)
 		}
 
 		lv_label_set_text(lb_desc2, txt_buf);
-		lv_obj_set_width(lb_desc2, lv_obj_get_width(desc2));
-		lv_obj_align(desc2, val, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, 0);
 
+		free(txt_buf);
 		free(path);
 	}
 
 	// Enable buttons.
 	nyx_window_toggle_buttons(win, false);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_mbox_fix_touchscreen(lv_obj_t *btn)
+static lv_result_t _create_mbox_fix_touchscreen(lv_obj_t *btn)
 {
 	int res = 1;
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
 
 	static const char *mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
 
 	char *txt_buf = malloc(SZ_16K);
 	strcpy(txt_buf, "#FF8000 Don't touch the screen!#\n\nThe tuning process will start in ");
 	u32 text_idx = strlen(txt_buf);
-	lv_mbox_set_text(mbox, txt_buf);
 
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 6);
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	lv_mbox_set_text(mbox,
+	lv_obj_t *mbox = nyx_mbox_create(
 		"#FFDD00 Warning: Only run this if you really have issues!#\n\n"
-		"Press #FF8000 POWER# to Continue.\nPress #FF8000 VOL# to abort.");
+		"Press #FF8000 POWER# to Continue.\nPress #FF8000 VOL# to abort.",
+		NULL, NULL, LV_HOR_RES / 9 * 6);
 	manual_system_maintenance(true);
 
 	if (!(btn_wait() & BTN_POWER))
 		goto out;
 
 	manual_system_maintenance(true);
-	lv_mbox_set_text(mbox, txt_buf);
+	nyx_mbox_set_text(mbox, txt_buf);
 
 	u32 seconds = 5;
 	while (seconds)
 	{
 		s_printf(txt_buf + text_idx, "%d seconds...", seconds);
-		lv_mbox_set_text(mbox, txt_buf);
+		nyx_mbox_set_text(mbox, txt_buf);
 		manual_system_maintenance(true);
 		msleep(1000);
 		seconds--;
@@ -1227,7 +1057,7 @@ static lv_res_t _create_mbox_fix_touchscreen(lv_obj_t *btn)
 		}
 		s_printf(txt_buf + strlen(txt_buf), " (%d), Chn: %d#\n\n", err[0], err[1]);
 		strcat(txt_buf, "#FFFF00 The touchscreen calibration failed!");
-		lv_mbox_set_text(mbox, txt_buf);
+		nyx_mbox_set_text(mbox, txt_buf);
 		goto out2;
 	}
 
@@ -1236,42 +1066,35 @@ ito_failed:
 
 out:
 	if (!res)
-		lv_mbox_set_text(mbox, "#C7EA46 The touchscreen calibration finished!");
+		nyx_mbox_set_text(mbox, "#C7EA46 The touchscreen calibration finished!");
 	else
-		lv_mbox_set_text(mbox, "#FFFF00 The touchscreen calibration failed!");
+		nyx_mbox_set_text(mbox, "#FFFF00 The touchscreen calibration failed!");
 
 out2:
-	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
+	nyx_mbox_add_btns(mbox, mbox_btn_map, NULL);
 
 	free(txt_buf);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static lv_res_t _create_window_dump_pk12_tool(lv_obj_t *btn)
+static lv_result_t _create_window_dump_pk12_tool(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_MODULES" Dump package1/2", NULL);
+	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_ROW);
 
 	// Disable buttons.
 	nyx_window_toggle_buttons(win, true);
 
-	lv_obj_t *desc = lv_cont_create(win, NULL);
-	lv_obj_set_size(desc, LV_HOR_RES * 10 / 11, LV_VER_RES - (LV_DPI * 12 / 7));
+	lv_obj_t *lb_desc = nyx_label_create(win, NULL);
+	lv_obj_add_style(lb_desc, &nyx_st.mono, 0);
+	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_width(lb_desc, LV_PCT(50));
 
-	lv_obj_t *lb_desc = lv_label_create(desc, NULL);
-	lv_obj_set_style(lb_desc, &monospace_text);
-	lv_label_set_long_mode(lb_desc, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc, true);
-	lv_obj_set_width(lb_desc, lv_obj_get_width(desc) / 2);
-
-	lv_obj_t *lb_desc2 = lv_label_create(desc, NULL);
-	lv_obj_set_style(lb_desc2, &monospace_text);
-	lv_label_set_long_mode(lb_desc2, LV_LABEL_LONG_BREAK);
-	lv_label_set_recolor(lb_desc2, true);
-	lv_obj_set_width(lb_desc2, lv_obj_get_width(desc) / 2);
-	lv_label_set_text(lb_desc2, " ");
-
-	lv_obj_align(lb_desc2, lb_desc, LV_ALIGN_OUT_RIGHT_TOP, 0, 0);
+	lv_obj_t *lb_desc2 = nyx_label_create(win, " ");
+	lv_obj_add_style(lb_desc2, &nyx_st.mono, 0);
+	lv_label_set_long_mode(lb_desc2, LV_LABEL_LONG_MODE_WRAP);
+	lv_obj_set_width(lb_desc2, LV_PCT(50));
 
 	if (sd_mount())
 	{
@@ -1642,227 +1465,106 @@ out_end:
 	// Enable buttons.
 	nyx_window_toggle_buttons(win, false);
 
-	return LV_RES_OK;
+	return LV_RESULT_OK;
 }
 
-static void _create_tab_tools_emmc_sd_usb(lv_theme_t *th, lv_obj_t *parent)
+static void _set_tab_flex(lv_obj_t *parent)
 {
-	lv_page_set_scrl_layout(parent, LV_LAYOUT_PRETTY);
+	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_top(parent, LV_DPI / 4, 0);
+}
+
+static void _create_tab_tools_emmc_sd_usb(lv_obj_t *parent)
+{
+	_set_tab_flex(parent);
 
 	// Create Backup & Restore container.
-	lv_obj_t *h1 = _create_container(parent);
-
-	lv_obj_t *label_sep = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_sep, "");
-
-	lv_obj_t *label_txt = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_txt, "Backup & Restore");
-	lv_obj_set_style(label_txt, th->label.prim);
-	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
-
-	lv_obj_t *line_sep = lv_line_create(h1, NULL);
-	static const lv_point_t line_pp[] = { {0, 0}, { LV_HOR_RES - (LV_DPI - (LV_DPI / 4)) * 2, 0} };
-	lv_line_set_points(line_sep, line_pp, 2);
-	lv_line_set_style(line_sep, th->line.decor);
-	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+	lv_obj_t *h1 = _create_container(parent, "Backup & Restore");
 
 	// Create Backup eMMC button.
-	lv_obj_t *btn = lv_btn_create(h1, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn, LV_BTN_STYLE_REL, &btn_transp_rel);
-		lv_btn_set_style(btn, LV_BTN_STYLE_PR, &btn_transp_pr);
-	}
-	lv_obj_t *label_btn = lv_label_create(btn, NULL);
-	lv_btn_set_fit(btn, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_UPLOAD"  Backup eMMC");
-	lv_obj_align(btn, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
-	lv_btn_set_action(btn, LV_BTN_ACTION_CLICK, create_window_backup_restore_tool);
+	lv_obj_t *btn = nyx_btn_create(h1, SYMBOL_UPLOAD"  Backup eMMC", create_window_backup_restore_tool);
+	nyx_btn_bg_transp(btn);
 
-	lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
-	lv_label_set_recolor(label_txt2, true);
-	lv_label_set_static_text(label_txt2,
+	nyx_hint_create(h1,
 		"Allows you to backup eMMC/emuMMC partitions individually\n"
 		"or as a whole raw image to the SD card.\n"
 		"#C7EA46 Supports SD cards from# #FF8000 4GB# #C7EA46 and up. #"
 		"#FF8000 FAT32# #C7EA46 and ##FF8000 exFAT##C7EA46 .#");
-	lv_obj_set_style(label_txt2, &hint_small_style);
-	lv_obj_align(label_txt2, btn, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 
 	// Create Restore eMMC button.
-	lv_obj_t *btn2 = lv_btn_create(h1, btn);
-	label_btn = lv_label_create(btn2, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_DOWNLOAD"  Restore eMMC");
-	lv_obj_align(btn2, label_txt2, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn2, LV_BTN_ACTION_CLICK, create_window_backup_restore_tool);
+	lv_obj_t *btn2 = nyx_btn_create(h1, SYMBOL_DOWNLOAD"  Restore eMMC", create_window_backup_restore_tool);
+	nyx_btn_bg_transp(btn2);
+	lv_obj_set_style_margin_top(btn2, LV_DPI / 5, 0);
 
-	label_txt2 = lv_label_create(h1, NULL);
-	lv_label_set_recolor(label_txt2, true);
-	lv_label_set_static_text(label_txt2,
+	nyx_hint_create(h1,
 		"Allows you to restore eMMC/emuMMC partitions individually\n"
 		"or as a whole raw image from the SD card.\n"
 		"#C7EA46 Supports SD cards from# #FF8000 4GB# #C7EA46 and up. #"
 		"#FF8000 FAT32# #C7EA46 and ##FF8000 exFAT##C7EA46 .#");
-	lv_obj_set_style(label_txt2, &hint_small_style);
-	lv_obj_align(label_txt2, btn2, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 
 	// Create Misc container.
-	lv_obj_t *h2 = _create_container(parent);
-	lv_obj_align(h2, h1, LV_ALIGN_OUT_RIGHT_TOP, 0, 0);
-
-	label_sep = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_sep, "");
-
-	lv_obj_t *label_txt3 = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_txt3, "SD Partitions & USB");
-	lv_obj_set_style(label_txt3, th->label.prim);
-	lv_obj_align(label_txt3, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
-
-	line_sep = lv_line_create(h2, line_sep);
-	lv_obj_align(line_sep, label_txt3, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+	lv_obj_t *h2 = _create_container(parent, "SD Partitions & USB");
 
 	// Create Partition SD Card button.
-	lv_obj_t *btn3 = lv_btn_create(h2, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn3, LV_BTN_STYLE_REL, &btn_transp_rel);
-		lv_btn_set_style(btn3, LV_BTN_STYLE_PR, &btn_transp_pr);
-	}
-	label_btn = lv_label_create(btn3, NULL);
-	lv_btn_set_fit(btn3, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_SD"  Partition SD Card");
-	lv_obj_align(btn3, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
-	lv_btn_set_action(btn3, LV_BTN_ACTION_CLICK, create_window_sd_partition_manager);
-	lv_btn_set_action(btn3, LV_BTN_ACTION_LONG_PR, create_window_emmc_partition_manager);
+	lv_obj_t *btn3 = nyx_btn_create(h2, SYMBOL_SD"  Partition SD Card", create_window_sd_partition_manager);
+	nyx_btn_bg_transp(btn3);
+	nyx_obj_set_long_action(btn3, create_window_emmc_partition_manager);
 
-	lv_obj_t *label_txt4 = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_txt4, true);
-	lv_label_set_static_text(label_txt4,
+	nyx_hint_create(h2,
 		"Allows you to partition the SD Card for using it with #C7EA46 emuMMC#,\n"
 		"#C7EA46 Android# and #C7EA46 Linux#. You can also flash Linux and Android.\n");
-	lv_obj_set_style(label_txt4, &hint_small_style);
-	lv_obj_align(label_txt4, btn3, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 
 	// Create USB Tools button.
-	lv_obj_t *btn4 = lv_btn_create(h2, btn3);
-	label_btn = lv_label_create(btn4, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_USB"  USB Tools");
-	lv_obj_align(btn4, label_txt4, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn4, LV_BTN_ACTION_CLICK, _create_window_usb_tools);
+	lv_obj_t *btn4 = nyx_btn_create(h2, SYMBOL_USB"  USB Tools", _create_window_usb_tools);
+	nyx_btn_bg_transp(btn4);
+	lv_obj_set_style_margin_top(btn4, LV_DPI / 5, 0);
 
-	label_txt4 = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_txt4, true);
-	lv_label_set_static_text(label_txt4,
+	nyx_hint_create(h2,
 		"#C7EA46 USB mass storage#, #C7EA46 gamepad# and other USB tools.\n"
 		"Mass storage can mount SD, eMMC and emuMMC. The\n"
 		"gamepad transforms the Switch into an input device.#");
-	lv_obj_set_style(label_txt4, &hint_small_style);
-	lv_obj_align(label_txt4, btn4, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 }
 
-static void _create_tab_tools_arc_rcm_pkg12(lv_theme_t *th, lv_obj_t *parent)
+static void _create_tab_tools_arc_rcm_pkg12(lv_obj_t *parent)
 {
-	lv_page_set_scrl_layout(parent, LV_LAYOUT_PRETTY);
+	_set_tab_flex(parent);
 
 	// Create Misc container.
-	lv_obj_t *h1 = _create_container(parent);
-
-	lv_obj_t *label_sep = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_sep, "");
-
-	lv_obj_t *label_txt = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_txt, "Misc");
-	lv_obj_set_style(label_txt, th->label.prim);
-	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
-
-	lv_obj_t *line_sep = lv_line_create(h1, NULL);
-	static const lv_point_t line_pp[] = { {0, 0}, { LV_HOR_RES - (LV_DPI - (LV_DPI / 4)) * 2, 0} };
-	lv_line_set_points(line_sep, line_pp, 2);
-	lv_line_set_style(line_sep, th->line.decor);
-	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+	lv_obj_t *h1 = _create_container(parent, "Misc");
 
 	// Create fix archive bit button.
-	lv_obj_t *btn = lv_btn_create(h1, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn, LV_BTN_STYLE_REL, &btn_transp_rel);
-		lv_btn_set_style(btn, LV_BTN_STYLE_PR, &btn_transp_pr);
-	}
-	lv_obj_t *label_btn = lv_label_create(btn, NULL);
-	lv_btn_set_fit(btn, true, true);
-	lv_label_set_static_text(label_btn, SYMBOL_DIRECTORY"  Fix Archive Bit");
-	lv_obj_align(btn, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
-	lv_btn_set_action(btn, LV_BTN_ACTION_CLICK, _create_window_unset_abit_tool);
+	lv_obj_t *btn = nyx_btn_create(h1, SYMBOL_DIRECTORY"  Fix Archive Bit", _create_window_unset_abit_tool);
+	nyx_btn_bg_transp(btn);
 
-	lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
-	lv_label_set_recolor(label_txt2, true);
-	lv_label_set_static_text(label_txt2,
+	nyx_hint_create(h1,
 		"Allows you to fix the archive bit for all folders including the\n"
 		"root and emuMMC \'Nintendo\' folders.\n"
 		"#C7EA46 It sets the archive bit to folders named with ##FF8000 .[ext]#\n"
 		"#FF8000 Use that option when you have corruption messages.#");
-	lv_obj_set_style(label_txt2, &hint_small_style);
-	lv_obj_align(label_txt2, btn, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 
 	// Create Fix touch calibration button.
-	lv_obj_t *btn2 = lv_btn_create(h1, btn);
-	label_btn = lv_label_create(btn2, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_KEYBOARD"  Calibrate Touchscreen");
-	lv_obj_align(btn2, label_txt2, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn2, LV_BTN_ACTION_CLICK, _create_mbox_fix_touchscreen);
+	lv_obj_t *btn2 = nyx_btn_create(h1, SYMBOL_KEYBOARD"  Calibrate Touchscreen", _create_mbox_fix_touchscreen);
+	nyx_btn_bg_transp(btn2);
+	lv_obj_set_style_margin_top(btn2, LV_DPI / 5, 0);
 
-	label_txt2 = lv_label_create(h1, NULL);
-	lv_label_set_recolor(label_txt2, true);
-	lv_label_set_static_text(label_txt2,
+	nyx_hint_create(h1,
 		"Allows you to calibrate the touchscreen module.\n"
 		"#FF8000 This can fix any issues with touchscreen in Nyx and HOS.#");
-	lv_obj_set_style(label_txt2, &hint_small_style);
-	lv_obj_align(label_txt2, btn2, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 
 	// Create Others container.
-	lv_obj_t *h2 = _create_container(parent);
-	lv_obj_align(h2, h1, LV_ALIGN_OUT_RIGHT_TOP, 0, 0);
-
-	label_sep = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_sep, "");
-
-	lv_obj_t *label_txt3 = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_txt3, "Others");
-	lv_obj_set_style(label_txt3, th->label.prim);
-	lv_obj_align(label_txt3, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
-
-	line_sep = lv_line_create(h2, line_sep);
-	lv_obj_align(line_sep, label_txt3, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+	lv_obj_t *h2 = _create_container(parent, "Others");
 
 	// Create AutoRCM On/Off button.
-	lv_obj_t *btn3 = lv_btn_create(h2, NULL);
-	if (hekate_bg)
-	{
-		lv_btn_set_style(btn3, LV_BTN_STYLE_REL,     &btn_transp_rel);
-		lv_btn_set_style(btn3, LV_BTN_STYLE_PR,      &btn_transp_pr);
-		lv_btn_set_style(btn3, LV_BTN_STYLE_TGL_REL, &btn_transp_tgl_rel);
-		lv_btn_set_style(btn3, LV_BTN_STYLE_TGL_PR,  &btn_transp_tgl_pr);
-		lv_btn_set_style(btn3, LV_BTN_STYLE_INA,     &btn_transp_ina);
-	}
-	label_btn = lv_label_create(btn3, NULL);
-	lv_btn_set_fit(btn3, true, true);
-	lv_label_set_recolor(label_btn, true);
-	lv_label_set_text(label_btn, SYMBOL_REFRESH"  AutoRCM #00FFC9   ON #");
-	lv_obj_align(btn3, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
-	lv_btn_set_action(btn3, LV_BTN_ACTION_CLICK, _create_mbox_autorcm_status);
+	lv_obj_t *btn3 = lv_button_create(h2);
+	nyx_create_onoff_button(h2, btn3, SYMBOL_REFRESH"  AutoRCM", _create_mbox_autorcm_status, hekate_bg != NULL);
 
 	// Set default state for AutoRCM and lock it out if patched unit.
-	if (get_set_autorcm_status(false))
-		lv_btn_set_state(btn3, LV_BTN_STATE_TGL_REL);
-	else
-		lv_btn_set_state(btn3, LV_BTN_STATE_REL);
+	lv_obj_set_checked(btn3, get_set_autorcm_status(false));
 	nyx_generic_onoff_toggle(btn3);
 
 	if (h_cfg.rcm_patched)
-	{
-		lv_obj_set_click(btn3, false);
-		lv_btn_set_state(btn3, LV_BTN_STATE_INA);
-	}
+		lv_obj_set_disabled(btn3, true);
 	autorcm_btn = btn3;
 
 	char *txt_buf = malloc(SZ_4K);
@@ -1876,65 +1578,38 @@ static void _create_tab_tools_arc_rcm_pkg12(lv_theme_t *th, lv_obj_t *parent)
 	if (h_cfg.rcm_patched)
 		strcat(txt_buf, " #FF8000 This is disabled because this unit is patched!#");
 
-	lv_obj_t *label_txt4 = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_txt4, true);
-	lv_label_set_text(label_txt4, txt_buf);
+	nyx_hint_create(h2, txt_buf);
 	free(txt_buf);
 
-	lv_obj_set_style(label_txt4, &hint_small_style);
-	lv_obj_align(label_txt4, btn3, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
-
-	label_sep = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_sep, "");
-	lv_obj_align(label_sep, label_txt4, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI * 11 / 7);
-
 	// Create Dump Package1/2 button.
-	lv_obj_t *btn4 = lv_btn_create(h2, btn);
-	label_btn = lv_label_create(btn4, NULL);
-	lv_label_set_static_text(label_btn, SYMBOL_MODULES"  Dump Package1/2");
-	lv_obj_align(btn4, label_txt4, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
-	lv_btn_set_action(btn4, LV_BTN_ACTION_CLICK, _create_window_dump_pk12_tool);
+	lv_obj_t *btn4 = nyx_btn_create(h2, SYMBOL_MODULES"  Dump Package1/2", _create_window_dump_pk12_tool);
+	nyx_btn_bg_transp(btn4);
+	lv_obj_set_style_margin_top(btn4, LV_DPI / 5, 0);
 
-	label_txt2 = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_txt2, true);
-	lv_label_set_static_text(label_txt2,
+	nyx_hint_create(h2,
 		"Allows you to dump and decrypt pkg1 and pkg2 and further\n"
 		"split it up into their individual parts. It also dumps the kip1.");
-	lv_obj_set_style(label_txt2, &hint_small_style);
-	lv_obj_align(label_txt2, btn4, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 3);
 }
 
-void create_tab_tools(lv_theme_t *th, lv_obj_t *parent)
+void create_tab_tools(lv_obj_t *parent)
 {
-	lv_obj_t *tv = lv_tabview_create(parent, NULL);
+	lv_obj_set_scrollable(parent, false);
 
-	lv_obj_set_size(tv, LV_HOR_RES, 572);
+	lv_obj_t *tv = lv_tabview_create(parent);
+	lv_tabview_set_tab_bar_position(tv, LV_DIR_BOTTOM);
+	lv_tabview_set_tab_bar_size(tv, LV_DPI / 2);
+	lv_obj_set_size(tv, LV_HOR_RES, LV_PCT(100));
+	lv_obj_set_scrollable(lv_tabview_get_content(tv), false);
 
-	static lv_style_t tabview_style;
-	lv_style_copy(&tabview_style, th->tabview.btn.rel);
-	tabview_style.body.padding.ver = LV_DPI / 8;
-
-	lv_tabview_set_style(tv, LV_TABVIEW_STYLE_BTN_REL, &tabview_style);
-	if (hekate_bg)
-	{
-		lv_tabview_set_style(tv, LV_TABVIEW_STYLE_BTN_PR, &tabview_btn_pr);
-		lv_tabview_set_style(tv, LV_TABVIEW_STYLE_BTN_TGL_PR, &tabview_btn_tgl_pr);
-	}
-
-	lv_tabview_set_sliding(tv, false);
-	lv_tabview_set_btns_pos(tv, LV_TABVIEW_BTNS_POS_BOTTOM);
-
-	lv_obj_t *tab1= lv_tabview_add_tab(tv, "eMMC "SYMBOL_DOT" SD Partitions "SYMBOL_DOT" USB");
+	lv_obj_t *tab1 = lv_tabview_add_tab(tv, "eMMC "SYMBOL_DOT" SD Partitions "SYMBOL_DOT" USB");
 	lv_obj_t *tab2 = lv_tabview_add_tab(tv, "Arch bit "SYMBOL_DOT" RCM "SYMBOL_DOT" Touch "SYMBOL_DOT" Pkg1/2");
 
-	lv_obj_t *line_sep = lv_line_create(tv, NULL);
-	static const lv_point_t line_pp[] = { {0, 0}, { 0, LV_DPI / 4} };
-	lv_line_set_points(line_sep, line_pp, 2);
-	lv_line_set_style(line_sep, lv_theme_get_current()->line.decor);
-	lv_obj_align(line_sep, tv, LV_ALIGN_IN_BOTTOM_MID, -1, -LV_DPI * 2 / 12);
+	lv_obj_t *tab_bar = lv_tabview_get_tab_bar(tv);
+	for (u32 i = 0; i < lv_obj_get_child_count(tab_bar); i++)
+		lv_obj_set_style_border_side(lv_obj_get_child(tab_bar, i), LV_BORDER_SIDE_TOP, 0);
 
-	_create_tab_tools_emmc_sd_usb(th, tab1);
-	_create_tab_tools_arc_rcm_pkg12(th, tab2);
+	_create_tab_tools_emmc_sd_usb(tab1);
+	_create_tab_tools_arc_rcm_pkg12(tab2);
 
-	lv_tabview_set_tab_act(tv, 0, false);
+	lv_tabview_set_active(tv, 0, LV_ANIM_OFF);
 }

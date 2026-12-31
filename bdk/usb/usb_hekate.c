@@ -24,9 +24,17 @@
 #include <storage/sd.h>
 #include <utils/ini.h>
 #include <utils/sprintf.h>
+#include <power/bq24193.h>
+#include <power/bm92t36.h>
+#include <power/max17050.h>
+#include <soc/i2c.h>
+#include <soc/timer.h>
 
 static char boot_entries[HEKATE_USB_ENTRIES_SZ];
 static const u8 *screen_fb;
+static u32 touch_x, touch_y;
+static int touch_state = -1;
+static u32 pad_buttons;
 
 void usb_hekate_info_fill(usb_hekate_info_t *info, u32 lun_type, u32 lun_partition, u32 lun_sectors, u32 lun_ro)
 {
@@ -117,5 +125,97 @@ u32 usb_hekate_screen_copy(void *dst, u32 offset, u32 len)
 	len = MIN(len, HEKATE_USB_SCREEN_SZ - offset);
 	memcpy(dst, screen_fb + offset, len);
 
+	if (!(offset & 3))
+		for (u32 i = 3; i < len; i += 4)
+			((u8 *)dst)[i] = 0xFF;
+
 	return len;
+}
+
+void usb_hekate_set_touch(u32 x, u32 y, bool down)
+{
+	touch_x     = MIN(x, HEKATE_USB_SCREEN_W - 1);
+	touch_y     = MIN(y, HEKATE_USB_SCREEN_H - 1);
+	touch_state = down;
+}
+
+int usb_hekate_get_touch(u32 *x, u32 *y)
+{
+	int state = touch_state;
+
+	*x = touch_x;
+	*y = touch_y;
+	if (!state)
+		touch_state = -1;
+
+	return state;
+}
+
+void usb_hekate_set_pad(u32 buttons)
+{
+	pad_buttons = buttons;
+}
+
+u32 usb_hekate_get_pad()
+{
+	return pad_buttons;
+}
+
+static char charger_text[160];
+
+const char *usb_hekate_charger_text(u32 limit_idx)
+{
+	int volt = 0, curr = 0, avg = 0;
+
+	if (limit_idx && limit_idx <= 8)
+	{
+		u8 reg = i2c_recv_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_InputSource);
+		reg = (reg & ~BQ24193_INCONFIG_INLIMIT_MASK) | (limit_idx - 1);
+		i2c_send_byte(I2C_1, BQ24193_I2C_ADDR, BQ24193_InputSource, reg);
+		msleep(300);
+	}
+
+	charger_text[0] = 0;
+	for (u32 reg = 0; reg <= 0x0A; reg++)
+		s_printf(charger_text + strlen(charger_text), "%02X ", i2c_recv_byte(I2C_1, BQ24193_I2C_ADDR, reg));
+
+	max17050_get_property(MAX17050_VCELL, &volt);
+	max17050_get_property(MAX17050_Current, &curr);
+	max17050_get_property(MAX17050_AvgCurrent, &avg);
+	s_printf(charger_text + strlen(charger_text), "vcell=%d current=%d avg=%d\n", volt, curr, avg);
+
+	return charger_text;
+}
+
+static const u8 typec_regs[] = {
+	0x02, 0x03, 0x04, 0x06, 0x07, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D,
+	0x1E, 0x1F, 0x26, 0x27, 0x2E, 0x2F, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F
+};
+
+static char typec_text[512];
+
+const char *usb_hekate_typec_text()
+{
+	u8 buf[2];
+
+	typec_text[0] = 0;
+	for (u32 i = 0; i < ARRAY_SIZE(typec_regs); i++)
+	{
+		buf[0] = buf[1] = 0;
+		if (!i2c_recv_buf_big(buf, 2, I2C_1, BM92T36_I2C_ADDR, typec_regs[i]))
+			s_printf(typec_text + strlen(typec_text), "%02X:%02x%02x ", typec_regs[i], buf[1], buf[0]);
+		else
+			s_printf(typec_text + strlen(typec_text), "%02X:---- ", typec_regs[i]);
+	}
+	for (u32 reg = 0x28; reg <= 0x2B; reg += 3)
+	{
+		u8 pdo[5] = { 0 };
+		if (!i2c_recv_buf_big(pdo, 5, I2C_1, BM92T36_I2C_ADDR, reg))
+			s_printf(typec_text + strlen(typec_text), "%02X:%02x%02x%02x%02x(%d) ", reg, pdo[4], pdo[3], pdo[2], pdo[1], pdo[0]);
+		else
+			s_printf(typec_text + strlen(typec_text), "%02X:-------- ", reg);
+	}
+	s_printf(typec_text + strlen(typec_text), "\n");
+
+	return typec_text;
 }

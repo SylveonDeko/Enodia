@@ -126,6 +126,7 @@ typedef struct _jc_calib_t
 } __attribute__((packed)) jc_calib_t;
 
 void jc_init_hw();
+void jc_reserve_right_rail(bool reserve);
 void jc_deinit();
 jc_gamepad_rpt_t *joycon_poll();
 void jc_bt_input(u8 type, const u8 *rpt, u32 len);

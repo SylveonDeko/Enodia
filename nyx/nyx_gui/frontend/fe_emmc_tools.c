@@ -112,23 +112,9 @@ static void _get_valid_partition(u32 *sector_start, u32 *sector_size, u32 *part_
 
 static lv_obj_t *create_mbox_text(const char *text, bool button_ok)
 {
-	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
-	lv_obj_set_style(dark_bg, &mbox_darken);
-	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
-
 	static const char *mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
-	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
-	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 6);
 
-	lv_mbox_set_text(mbox, text);
-	if (button_ok)
-		lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
-
-	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_top(mbox, true);
-
-	return dark_bg;
+	return nyx_mbox_create(text, button_ok ? mbox_btn_map : NULL, NULL, LV_HOR_RES / 9 * 6);
 }
 
 static void _update_filename(char *outFilename, u32 sdPathLen, u32 currPartIdx)
@@ -260,8 +246,8 @@ static int _emmc_sd_copy_verify(emmc_tool_gui_t *gui, sdmmc_storage_t *storage, 
 	u32 chunks = (totalSectorsVer + NUM_SECTORS_PER_ITER - 1) / NUM_SECTORS_PER_ITER;
 	u32 step = (n_cfg.verification >= 2) ? 1 : 4;
 
-	lv_bar_set_value(gui->bar_verify, 0);
-	lv_obj_set_opa_scale(gui->bar_verify, LV_OPA_COVER);
+	lv_bar_set_value(gui->bar_verify, 0, LV_ANIM_OFF);
+	lv_obj_set_style_opa(gui->bar_verify, LV_OPA_COVER, 0);
 	manual_system_maintenance(true);
 
 	if (!from_emmc)
@@ -327,7 +313,7 @@ static int _emmc_sd_copy_verify(emmc_tool_gui_t *gui, sdmmc_storage_t *storage, 
 		if (pct != prevPct)
 		{
 			u32 sd_rate = rd_ms ? (u32)(read_bytes / rd_ms / 1000) : 0;
-			lv_bar_set_value(gui->bar_verify, pct);
+			lv_bar_set_value(gui->bar_verify, pct, LV_ANIM_OFF);
 			if (from_emmc)
 				s_printf(gui->txt_buf, "Verifying %d%%  eMMC %d MB/s", pct, emmc_rate);
 			else
@@ -338,7 +324,7 @@ static int _emmc_sd_copy_verify(emmc_tool_gui_t *gui, sdmmc_storage_t *storage, 
 		}
 
 		// Check for cancellation combo.
-		if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+		if (nyx_op_cancel_check())
 		{
 			strcpy(gui->txt_buf, "#FFDD00 Verification was cancelled!#\n");
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
@@ -370,7 +356,7 @@ static int _emmc_sd_copy_verify(emmc_tool_gui_t *gui, sdmmc_storage_t *storage, 
 	if (n_cfg.verification == 3)
 		f_close(&hashFp);
 
-	lv_bar_set_value(gui->bar_verify, 100);
+	lv_bar_set_value(gui->bar_verify, 100, LV_ANIM_OFF);
 	manual_system_maintenance(true);
 
 	return VERIF_STATUS_OK;
@@ -445,10 +431,9 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 	lv_label_ins_text(gui->label_info, LV_LABEL_POS_LAST, gui->txt_buf);
 	manual_system_maintenance(true);
 
-	lv_bar_set_value(gui->bar, 0);
-	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 0%");
-	lv_bar_set_style(gui->bar, LV_BAR_STYLE_BG, gui->bar_white_bg);
-	lv_bar_set_style(gui->bar, LV_BAR_STYLE_INDIC, gui->bar_white_ind);
+	lv_bar_set_value(gui->bar, 0, LV_ANIM_OFF);
+	lv_label_set_text(gui->label_pct, "0%");
+	nyx_bar_set_colors(gui->bar, gui->bar_white_bg, gui->bar_white_ind);
 	manual_system_maintenance(true);
 
 	// 1GB parts for sd cards 8GB and less.
@@ -532,10 +517,10 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 
 		if (!(btn_wait() & BTN_POWER))
 		{
-			lv_obj_del(warn_mbox_bg);
+			nyx_mbox_close(warn_mbox_bg);
 			return 1;
 		}
-		lv_obj_del(warn_mbox_bg);
+		nyx_mbox_close(warn_mbox_bg);
 	}
 
 	s_printf(gui->txt_buf, "#96FF00 Filepath:#\n%s\n#96FF00 Filename:# #FF8000 %s#",
@@ -587,9 +572,9 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 	u64 done_bytes = 0;
 	u32 emmc_rate = 0;
 
-	lv_obj_set_opa_scale(gui->bar, LV_OPA_COVER);
-	lv_obj_set_opa_scale(gui->label_pct, LV_OPA_COVER);
-	lv_obj_set_opa_scale(gui->label_rate, LV_OPA_COVER);
+	lv_obj_set_style_opa(gui->bar, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(gui->label_pct, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(gui->label_rate, LV_OPA_COVER, 0);
 	while (totalSectors > 0)
 	{
 		if (numSplitParts != 0 && bytesWritten >= multipartSplitSize)
@@ -622,8 +607,7 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 					break;
 				}
 
-				lv_bar_set_style(gui->bar, LV_BAR_STYLE_BG, gui->bar_white_bg);
-				lv_bar_set_style(gui->bar, LV_BAR_STYLE_INDIC, gui->bar_white_ind);
+				nyx_bar_set_colors(gui->bar, gui->bar_white_bg, gui->bar_white_ind);
 			}
 
 			_update_filename(outFilename, sdPathLen, currPartIdx);
@@ -796,8 +780,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 		if (pct != prevPct)
 		{
 			u32 sd_rate = wr_ms ? (u32)(done_bytes / wr_ms / 1000) : 0;
-			lv_bar_set_value(gui->bar, pct);
-			s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
+			lv_bar_set_value(gui->bar, pct, LV_ANIM_OFF);
+			s_printf(gui->txt_buf, "%d%%", pct);
 			lv_label_set_text(gui->label_pct, gui->txt_buf);
 			s_printf(gui->txt_buf, "eMMC %d MB/s  SD %d MB/s", emmc_rate, sd_rate);
 			lv_label_set_text(gui->label_rate, gui->txt_buf);
@@ -819,7 +803,7 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 		}
 
 		// Check for cancellation combo.
-		if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+		if (nyx_op_cancel_check())
 		{
 			strcpy(gui->txt_buf, "\n#FFDD00 The backup was cancelled!#\n");
 			lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
@@ -839,8 +823,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 	}
 	_dump_read_wait(storage, &read_ahead);
 	_dump_hash_finish(&hash_pending, hash_cur);
-	lv_bar_set_value(gui->bar, 100);
-	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 100%");
+	lv_bar_set_value(gui->bar, 100, LV_ANIM_OFF);
+	lv_label_set_text(gui->label_pct, "100%");
 	manual_system_maintenance(true);
 
 	// Backup operation ended successfully.
@@ -860,8 +844,8 @@ static int _dump_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_part,
 			free(hashes);
 			return 1;
 		}
-		lv_bar_set_value(gui->bar, 100);
-		lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 100%");
+		lv_bar_set_value(gui->bar, 100, LV_ANIM_OFF);
+		lv_label_set_text(gui->label_pct, "100%");
 		manual_system_maintenance(true);
 	}
 
@@ -1116,10 +1100,9 @@ static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_pa
 	FIL fp;
 	FILINFO fno;
 
-	lv_bar_set_value(gui->bar, 0);
-	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 0%");
-	lv_bar_set_style(gui->bar, LV_BAR_STYLE_BG, gui->bar_orange_bg);
-	lv_bar_set_style(gui->bar, LV_BAR_STYLE_INDIC, gui->bar_orange_ind);
+	lv_bar_set_value(gui->bar, 0, LV_ANIM_OFF);
+	lv_label_set_text(gui->label_pct, "0%");
+	nyx_bar_set_colors(gui->bar, gui->bar_orange_bg, gui->bar_orange_ind);
 	manual_system_maintenance(true);
 
 	bool use_multipart = false;
@@ -1227,14 +1210,14 @@ static int _restore_emmc_part(emmc_tool_gui_t *gui, char *sd_path, int active_pa
 
 			if (!(btn_wait() & BTN_POWER))
 			{
-				lv_obj_del(warn_mbox_bg);
+				nyx_mbox_close(warn_mbox_bg);
 				strcpy(gui->txt_buf, "\n#FF0000 Size of SD Card split backup does not match#\n#FF0000 eMMC's selected part size!#\n");
 				lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 				manual_system_maintenance(true);
 
 				return 1;
 			}
-			lv_obj_del(warn_mbox_bg);
+			nyx_mbox_close(warn_mbox_bg);
 
 			// Set new total sectors and lba end sector for percentage calculations.
 			totalSectors = (u32)(totalCheckFileSize >> (u64)9);
@@ -1302,7 +1285,7 @@ multipart_not_allowed:
 
 			if (!(btn_wait() & BTN_POWER))
 			{
-				lv_obj_del(warn_mbox_bg);
+				nyx_mbox_close(warn_mbox_bg);
 				strcpy(gui->txt_buf, "\n#FF0000 Size of the SD Card backup does not match#\n#FF0000 eMMC's selected part size.#\n");
 				lv_label_ins_text(gui->label_log, LV_LABEL_POS_LAST, gui->txt_buf);
 				manual_system_maintenance(true);
@@ -1311,7 +1294,7 @@ multipart_not_allowed:
 
 				return 1;
 			}
-			lv_obj_del(warn_mbox_bg);
+			nyx_mbox_close(warn_mbox_bg);
 		}
 		// Set new total sectors and lba end sector for percentage calculations.
 		totalSectors = (u32)(f_size(&fp) >> (u64)9);
@@ -1368,9 +1351,9 @@ multipart_not_allowed:
 		sd_sector_off = sector_start + (0x2000 * active_part);
 	}
 
-	lv_obj_set_opa_scale(gui->bar, LV_OPA_COVER);
-	lv_obj_set_opa_scale(gui->label_pct, LV_OPA_COVER);
-	lv_obj_set_opa_scale(gui->label_rate, LV_OPA_COVER);
+	lv_obj_set_style_opa(gui->bar, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(gui->label_pct, LV_OPA_COVER, 0);
+	lv_obj_set_style_opa(gui->label_rate, LV_OPA_COVER, 0);
 	while (totalSectors > 0)
 	{
 		// If we have more than one part, check the size for the split parts and make sure that the bytes written is not more than that.
@@ -1419,8 +1402,7 @@ multipart_not_allowed:
 					verification = 0;
 					break;
 				}
-				lv_bar_set_style(gui->bar, LV_BAR_STYLE_BG, gui->bar_orange_bg);
-				lv_bar_set_style(gui->bar, LV_BAR_STYLE_INDIC, gui->bar_orange_ind);
+				nyx_bar_set_colors(gui->bar, gui->bar_orange_bg, gui->bar_orange_ind);
 			}
 
 			_update_filename(outFilename, sdPathLen, currPartIdx);
@@ -1549,8 +1531,8 @@ multipart_not_allowed:
 		if (pct != prevPct)
 		{
 			u32 sd_rate = rd_ms ? (u32)(read_bytes / rd_ms / 1000) : 0;
-			lv_bar_set_value(gui->bar, pct);
-			s_printf(gui->txt_buf, " "SYMBOL_DOT" %d%%", pct);
+			lv_bar_set_value(gui->bar, pct, LV_ANIM_OFF);
+			s_printf(gui->txt_buf, "%d%%", pct);
 			lv_label_set_text(gui->label_pct, gui->txt_buf);
 			s_printf(gui->txt_buf, "SD %d MB/s", sd_rate);
 			lv_label_set_text(gui->label_rate, gui->txt_buf);
@@ -1581,8 +1563,8 @@ multipart_not_allowed:
 		free(hashes);
 		return 1;
 	}
-	lv_bar_set_value(gui->bar, 100);
-	lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 100%");
+	lv_bar_set_value(gui->bar, 100, LV_ANIM_OFF);
+	lv_label_set_text(gui->label_pct, "100%");
 	manual_system_maintenance(true);
 
 	// Restore operation ended successfully.
@@ -1602,8 +1584,8 @@ multipart_not_allowed:
 			free(hashes);
 			return 1;
 		}
-		lv_bar_set_value(gui->bar, 100);
-		lv_label_set_text(gui->label_pct, " "SYMBOL_DOT" 100%");
+		lv_bar_set_value(gui->bar, 100, LV_ANIM_OFF);
+		lv_label_set_text(gui->label_pct, "100%");
 		manual_system_maintenance(true);
 	}
 
@@ -1661,29 +1643,29 @@ void restore_emmc_selected(emmcPartType_t restoreType, emmc_tool_gui_t *gui)
 	u32 orig_msg_len = strlen(txt_buf);
 
 	lv_obj_t *warn_mbox_bg = create_mbox_text(txt_buf, false);
-	lv_obj_t *warn_mbox = lv_obj_get_child(warn_mbox_bg, NULL);
+	lv_obj_t *warn_mbox = warn_mbox_bg;
 
 	u8 failsafe_wait = 6;
 	while (failsafe_wait > 0)
 	{
 		s_printf(txt_buf + orig_msg_len, "\n\n#888888 Wait... (%ds)#", failsafe_wait);
-		lv_mbox_set_text(warn_mbox, txt_buf);
+		nyx_mbox_set_text(warn_mbox, txt_buf);
 		msleep(1000);
 		manual_system_maintenance(true);
 		failsafe_wait--;
 	}
 
 	s_printf(txt_buf + orig_msg_len, "\n\nPress #FF8000 POWER# to Continue.\nPress #FF8000 VOL# to abort.");
-	lv_mbox_set_text(warn_mbox, txt_buf);
+	nyx_mbox_set_text(warn_mbox, txt_buf);
 	manual_system_maintenance(true);
 
 	if (!(btn_wait() & BTN_POWER))
 	{
 		lv_label_set_text(gui->label_info, "#FFDD00 Restore operation was aborted!#");
-		lv_obj_del(warn_mbox_bg);
+		nyx_mbox_close(warn_mbox_bg);
 		goto out;
 	}
-	lv_obj_del(warn_mbox_bg);
+	nyx_mbox_close(warn_mbox_bg);
 	manual_system_maintenance(true);
 
 	if (sd_mount())

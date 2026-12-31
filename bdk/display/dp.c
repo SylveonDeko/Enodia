@@ -947,13 +947,6 @@ void dp_set_framebuffer(void *fb)
 	if (!dp_enabled)
 		return;
 
-	// Swap during vertical blanking.
-	DC_B(DC_CMD_INT_STATUS) = DC_CMD_INT_V_BLANK_INT;
-	u32 start = get_tmr_us();
-	while (!(DC_B(DC_CMD_INT_STATUS) & DC_CMD_INT_V_BLANK_INT))
-		if (get_tmr_us() - start > 20000)
-			break;
-
 	DC_B(DC_CMD_DISPLAY_WINDOW_HEADER) = WINDOW_A_SELECT;
 	DC_B(DC_WINBUF_START_ADDR) = (u32)(uptr)fb;
 	DC_B(DC_CMD_STATE_CONTROL) = GENERAL_UPDATE  | WIN_A_UPDATE;

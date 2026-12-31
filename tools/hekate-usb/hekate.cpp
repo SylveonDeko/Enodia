@@ -24,6 +24,7 @@
 
 #include "sha256.hpp"
 #include "usb_bot.hpp"
+#include "uart_dev.hpp"
 
 namespace {
 
@@ -33,6 +34,10 @@ constexpr uint8_t SC_HEKATE_CTRL = 0xC2;
 constexpr uint8_t SC_HEKATE_HASH = 0xC3;
 constexpr uint8_t SC_HEKATE_ENTRIES = 0xC4;
 constexpr uint8_t SC_HEKATE_SCREEN = 0xC5;
+constexpr uint8_t SC_HEKATE_TOUCH = 0xC6;
+constexpr uint8_t SC_HEKATE_PAD = 0xC7;
+constexpr uint8_t SC_HEKATE_CHARGER = 0xC8;
+constexpr uint8_t SC_HEKATE_TYPEC = 0xC9;
 
 constexpr size_t   kChunk = 4u << 20;
 constexpr uint64_t kSplit = 2ull << 30;
@@ -207,6 +212,20 @@ bool HekateDevice::screenshot(std::vector<uint8_t> &xrgb)
 		off += len;
 	}
 	return true;
+}
+
+bool HekateDevice::touch(uint16_t x, uint16_t y, bool down)
+{
+	error_.clear();
+	uint8_t cdb[10] = { SC_HEKATE_TOUCH, (uint8_t)down, (uint8_t)(x >> 8), (uint8_t)x, (uint8_t)(y >> 8), (uint8_t)y, 0, 0, 0, 0 };
+	return dev_->command(cdb, ScsiDir::None, {}, 2000);
+}
+
+bool HekateDevice::pad(uint32_t buttons)
+{
+	error_.clear();
+	uint8_t cdb[10] = { SC_HEKATE_PAD, 0, (uint8_t)(buttons >> 24), (uint8_t)(buttons >> 16), (uint8_t)(buttons >> 8), (uint8_t)buttons, 0, 0, 0, 0 };
+	return dev_->command(cdb, ScsiDir::None, {}, 2000);
 }
 
 bool HekateDevice::saveBmp(const std::string &path, const std::vector<uint8_t> &xrgb)
@@ -457,5 +476,48 @@ bool HekateDevice::restore(const std::vector<std::string> &files, uint64_t lba, 
 			return false;
 	}
 
+	return true;
+}
+
+bool HekateDevice::charger(std::string &out, unsigned limitIdx)
+{
+	error_.clear();
+	std::vector<uint8_t> buf(160);
+	uint8_t cdb[10] = { SC_HEKATE_CHARGER, (uint8_t)limitIdx, 0, 0, 0, 0, 0, 0, (uint8_t)buf.size(), 0 };
+	if (!dev_->command(cdb, ScsiDir::ToHost, buf, 2000))
+		return false;
+	out.assign(buf.begin(), buf.end());
+	out = out.substr(0, out.find('\0'));
+	return true;
+}
+
+bool HekateDevice::typec(std::string &out)
+{
+	error_.clear();
+	std::vector<uint8_t> buf(512);
+	uint8_t cdb[10] = { SC_HEKATE_TYPEC, 0, 0, 0, 0, 0, 0, (uint8_t)(buf.size() >> 8), (uint8_t)buf.size(), 0 };
+	if (!dev_->command(cdb, ScsiDir::ToHost, buf, 5000))
+		return false;
+	out.assign(buf.begin(), buf.end());
+	out = out.substr(0, out.find('\0'));
+	return true;
+}
+
+bool HekateDevice::openUart(const std::string &tty)
+{
+	error_.clear();
+	dev_ = std::make_unique<UartDevice>();
+	if (!dev_->open(tty))
+	{
+		error_ = dev_->lastError();
+		dev_.reset();
+		return false;
+	}
+	if (!readInfo())
+	{
+		error_ = "no hekate answered on " + tty + ": " + dev_->lastError();
+		close();
+		return false;
+	}
 	return true;
 }

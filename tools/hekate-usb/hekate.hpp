@@ -64,6 +64,7 @@ public:
 	static bool present();
 	static bool presentUms();
 	bool open(const std::string &path = {});
+	bool openUart(const std::string &tty);
 	void close() { if (dev_) dev_->close(); dev_.reset(); }
 	bool isOpen() const { return dev_ && dev_->isOpen(); }
 	const std::string &path() const { return dev_ ? dev_->path() : empty_; }
@@ -76,8 +77,12 @@ public:
 	bool control(HekateAction action, uint8_t arg = 0);
 	bool startUms(HekateUms disk, bool readOnly);
 	bool entries(std::vector<HekateEntry> &out);
+	bool charger(std::string &out, unsigned limitIdx = 0);
+	bool typec(std::string &out);
 	bool hash(uint32_t lba, uint32_t sectors, std::array<uint8_t, 32> &out);
 	bool screenshot(std::vector<uint8_t> &xrgb);
+	bool touch(uint16_t x, uint16_t y, bool down);
+	bool pad(uint32_t buttons);
 	static bool saveBmp(const std::string &path, const std::vector<uint8_t> &xrgb);
 	static constexpr unsigned kScreenW = 1280, kScreenH = 720;
 

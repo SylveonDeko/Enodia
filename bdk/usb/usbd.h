@@ -249,5 +249,11 @@ int  usb_device_gadget_ctrl_start(usb_ctxt_t *usbs);
 bool usb_device_gadget_ctrl_poll(usb_ctxt_t *usbs);
 bool usb_device_gadget_ctrl_connected();
 void usb_device_gadget_ctrl_end();
+void usb_device_gadget_ctrl_uart_start(u32 port);
+void usb_device_gadget_ctrl_uart_end();
+bool usb_device_gadget_ctrl_uart_poll(usb_ctxt_t *usbs);
+u32  usb_device_gadget_ctrl_uart_state();
+void usb_device_gadget_ctrl_set_debug(u32 flags);
+u32  usb_device_gadget_ctrl_get_debug();
 
 #endif
