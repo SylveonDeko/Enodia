@@ -556,6 +556,10 @@ int bm92t36_dock_poll()
 		dock.insert_time = 0;
 		dock.alerts = 0;
 
+		u16 config1 = _bm92t36_read16(CONFIG1_REG);
+		if (config1 & CONFIG1_SPDSRC_MASK)
+			_bm92t36_write16(CONFIG1_REG, config1 & ~CONFIG1_SPDSRC_MASK);
+
 		return BM92T36_DOCK_NONE;
 	}
 
