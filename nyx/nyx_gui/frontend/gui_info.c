@@ -2279,6 +2279,9 @@ out_error:;
 
 static lv_result_t _create_window_sdcard_info_status(lv_obj_t *btn)
 {
+	if (nyx_sd_is_missing())
+		return LV_RESULT_OK;
+
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_SD" microSD Card Info", NULL);
 	nyx_win_add_btn(win, SYMBOL_SD" Benchmark", _create_mbox_sd_bench);
 	nyx_win_add_btn(win, SYMBOL_FILE_ALT" Vendor Registers", _create_mbox_sd_vendor_info);

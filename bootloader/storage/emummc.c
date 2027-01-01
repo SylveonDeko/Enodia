@@ -42,6 +42,9 @@ void emummc_load_cfg()
 	emu_cfg.nintendo_path[0] = 0;
 	emu_cfg.emummc_file_based_path[0] = 0;
 
+	if (sd_is_on_emmc())
+		return;
+
 	LIST_INIT(ini_sections);
 	if (!ini_parse(&ini_sections, "emuMMC/emummc.ini", false))
 	{
@@ -73,6 +76,9 @@ void emummc_load_cfg()
 
 bool emummc_set_path(char *path)
 {
+	if (sd_is_on_emmc())
+		return false;
+
 	FIL fp;
 	bool found = false;
 

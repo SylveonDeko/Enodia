@@ -15,6 +15,10 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <string.h>
+
+#include <storage/emmc.h>
+#include <storage/mbr_gpt.h>
 #include <storage/sd.h>
 #include <storage/sdmmc.h>
 #include <storage/sdmmc_driver.h>
@@ -33,6 +37,12 @@ static bool sd_init_done = false;
 static bool insertion_event = false;
 static u16  sd_errors[3] = { 0 }; // Init and Read/Write errors.
 static u32  sd_mode = SD_DEFAULT_SPEED;
+
+// eMMC partition that replaces a missing SD card.
+static bool sd_card_used    = false;
+static bool sd_on_emmc      = false;
+static u32  sd_part_offset  = 0;
+static u32  sd_part_sectors = 0;
 
 
 sdmmc_t sd_sdmmc;
@@ -137,6 +147,7 @@ int sd_init_retry(bool power_cycle)
 	if (!res)
 	{
 		sd_init_done    = true;
+		sd_card_used    = true;
 		insertion_event = true;
 	}
 	else
@@ -177,6 +188,113 @@ int sd_initialize(bool power_cycle)
 	return 1;
 }
 
+static int _sd_emmc_find_partition()
+{
+	static const char name[] = SD_EMMC_PART_NAME;
+
+	int  res = 1;
+	gpt_t *gpt = zalloc(GPT_NUM_BLOCKS * EMMC_BLOCKSIZE);
+
+	if (sdmmc_storage_read(&emmc_storage, GPT_FIRST_LBA, GPT_NUM_BLOCKS, gpt))
+		goto out;
+
+	if (memcmp(&gpt->header.signature, "EFI PART", 8) || gpt->header.num_part_ents > 128)
+		goto out;
+
+	for (u32 i = 0; i < gpt->header.num_part_ents; i++)
+	{
+		gpt_entry_t *entry = &gpt->entries[i];
+
+		u32 j = 0;
+		while (j < sizeof(name) && entry->name[j] == name[j])
+			j++;
+		if (j != sizeof(name) || entry->lba_start < gpt->header.first_use_lba || entry->lba_end <= entry->lba_start)
+			continue;
+
+		sd_part_offset  = entry->lba_start;
+		sd_part_sectors = entry->lba_end - entry->lba_start + 1;
+		res = 0;
+		break;
+	}
+
+out:
+	free(gpt);
+
+	return res;
+}
+
+static int _sd_emmc_initialize()
+{
+	bool emmc_was_init = emmc_storage.initialized;
+	if (!emmc_was_init && emmc_initialize(false))
+		return 1;
+
+	u32 partition = emmc_storage.partition;
+	int res = partition != EMMC_GPP && emmc_set_partition(EMMC_GPP);
+	if (!res)
+		res = _sd_emmc_find_partition();
+	if (partition != EMMC_GPP)
+		res |= emmc_set_partition(partition);
+
+	if (res)
+	{
+		if (!emmc_was_init)
+			emmc_end();
+
+		return 1;
+	}
+
+	sd_mode      = SD_DEFAULT_SPEED;
+	sd_on_emmc   = true;
+	sd_init_done = true;
+
+	return 0;
+}
+
+static int _sd_emmc_rw(u32 sector, u32 num_sectors, void *buf, bool write)
+{
+	if (sector >= sd_part_sectors || num_sectors > sd_part_sectors - sector)
+		return 1;
+
+	if (!emmc_storage.initialized && emmc_initialize(false))
+		return 1;
+
+	u32 partition = emmc_storage.partition;
+	if (partition != EMMC_GPP && emmc_set_partition(EMMC_GPP))
+		return 1;
+
+	int res;
+	if (write)
+		res = sdmmc_storage_write(&emmc_storage, sd_part_offset + sector, num_sectors, buf);
+	else
+		res = sdmmc_storage_read(&emmc_storage, sd_part_offset + sector, num_sectors, buf);
+
+	if (partition != EMMC_GPP && emmc_set_partition(partition))
+		return 1;
+
+	return res;
+}
+
+bool sd_is_on_emmc()       { return sd_on_emmc; }
+u32  sd_disk_get_offset()  { return sd_on_emmc ? sd_part_offset : 0; }
+u32  sd_disk_get_sectors() { return sd_on_emmc ? sd_part_sectors : sd_storage.sec_cnt; }
+
+int sd_disk_read(u32 sector, u32 num_sectors, void *buf)
+{
+	if (sd_on_emmc)
+		return _sd_emmc_rw(sector, num_sectors, buf, false);
+
+	return sdmmc_storage_read(&sd_storage, sector, num_sectors, buf);
+}
+
+int sd_disk_write(u32 sector, u32 num_sectors, void *buf)
+{
+	if (sd_on_emmc)
+		return _sd_emmc_rw(sector, num_sectors, buf, true);
+
+	return sdmmc_storage_write(&sd_storage, sector, num_sectors, buf);
+}
+
 int sd_mount()
 {
 	if (sd_init_done && sd_mounted)
@@ -185,7 +303,11 @@ int sd_mount()
 	int res = 0;
 
 	if (!sd_init_done)
-		res = sd_initialize(false);
+	{
+		res = sd_on_emmc ? 1 : sd_initialize(false);
+		if (res && !sd_card_used)
+			res = _sd_emmc_initialize();
+	}
 
 	if (res)
 	{
@@ -231,7 +353,10 @@ static void _sd_deinit(bool deinit)
 
 		if (deinit)
 		{
-			sdmmc_storage_end(&sd_storage);
+			if (!sd_on_emmc)
+				sdmmc_storage_end(&sd_storage);
+			else if (emmc_storage.initialized)
+				emmc_end();
 			sd_init_done = false;
 		}
 	}
