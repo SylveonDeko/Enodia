@@ -766,6 +766,7 @@ static void _xusb_init_phy()
 
 	// Enable IDDQ control by software and disable UTMIPLL IDDQ.
 	CLOCK(CLK_RST_CONTROLLER_UTMIPLL_HW_PWRDN_CFG0) = (CLOCK(CLK_RST_CONTROLLER_UTMIPLL_HW_PWRDN_CFG0) & 0xFFFFFFFC) | 1;
+	usleep(10);
 
 	// Set UTMIPLL dividers and config based on OSC and enable it to 960 MHz.
 	clock_enable_utmipll();
@@ -1191,6 +1192,7 @@ static void _xusb_device_power_down()
 
 	// Force UTMIP_PLL power down.
 	CLOCK(CLK_RST_CONTROLLER_UTMIP_PLL_CFG1) &= (~BIT(15));
+	CLOCK(CLK_RST_CONTROLLER_UTMIP_PLL_CFG1) |= BIT(14) | BIT(12); // UTMIP_FORCE_PLL_ENABLE/ACTIVE_POWERDOWN.
 	CLOCK(CLK_RST_CONTROLLER_UTMIP_PLL_CFG2) |= BIT(4) | BIT(0); // UTMIP_FORCE_PD_SAMP_A/C_POWERDOWN.
 
 	// Force enable UTMIPLL IDDQ.
