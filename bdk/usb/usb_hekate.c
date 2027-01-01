@@ -186,7 +186,7 @@ const char *usb_hekate_charger_text(u32 limit_idx)
 	return charger_text;
 }
 
-static char typec_text[720];
+static char typec_text[1024];
 
 const char *usb_hekate_typec_text()
 {

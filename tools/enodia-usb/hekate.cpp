@@ -494,7 +494,7 @@ bool HekateDevice::charger(std::string &out, unsigned limitIdx)
 bool HekateDevice::typec(std::string &out)
 {
 	error_.clear();
-	std::vector<uint8_t> buf(720);
+	std::vector<uint8_t> buf(1024);
 	uint8_t cdb[10] = { SC_HEKATE_TYPEC, 0, 0, 0, 0, 0, 0, (uint8_t)(buf.size() >> 8), (uint8_t)buf.size(), 0 };
 	if (!dev_->command(cdb, ScsiDir::ToHost, buf, 5000))
 		return false;
