@@ -1508,8 +1508,124 @@ static lv_obj_t *_create_tools_section(lv_obj_t *col, const char *title)
 	return section;
 }
 
+/// Section of the classic layout
+static lv_obj_t *_create_classic_section(lv_obj_t *parent, const char *title)
+{
+	return nyx_section_create(parent, title, (LV_HOR_RES / 9) * 4);
+}
+
+/// Button of the classic layout with a hint under it
+static lv_obj_t *_create_classic_btn(lv_obj_t *section, const char *text, const char *hint, nyx_action_t action, bool first)
+{
+	lv_obj_t *btn = nyx_btn_create(section, text, action);
+	nyx_btn_bg_transp(btn);
+	if (!first)
+		lv_obj_set_style_margin_top(btn, LV_DPI / 5, 0);
+	nyx_hint_create(section, hint);
+
+	return btn;
+}
+
+static void _set_classic_tab_flex(lv_obj_t *parent)
+{
+	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_top(parent, LV_DPI / 4, 0);
+}
+
+static void _create_tools_classic_emmc_sd_usb(lv_obj_t *parent)
+{
+	_set_classic_tab_flex(parent);
+
+	lv_obj_t *h1 = _create_classic_section(parent, "Backup & Restore");
+	_create_classic_btn(h1, SYMBOL_UPLOAD"  Backup eMMC",
+		"Save eMMC or emuMMC partitions, or a full raw image, to the SD card.", create_window_backup_restore_tool, true);
+	lv_obj_t *btn = _create_classic_btn(h1, SYMBOL_DOWNLOAD"  Restore eMMC",
+		"Write a backup from the SD card back to the eMMC or emuMMC.", create_window_backup_restore_tool, false);
+	nyx_obj_set_idx(btn, 1);
+
+	lv_obj_t *h2 = _create_classic_section(parent, "SD Partitions & USB");
+	btn = _create_classic_btn(h2, SYMBOL_SD"  Partition SD Card",
+		"Make room for #C7EA46 emuMMC#, #C7EA46 Android# and #C7EA46 Linux#. Hold it to manage the eMMC partitions instead.", create_window_sd_partition_manager, true);
+	nyx_obj_set_long_action(btn, create_window_emmc_partition_manager);
+	_create_classic_btn(h2, SYMBOL_USB"  USB Tools",
+		"Mount the SD, eMMC or emuMMC over USB, or use the console as a gamepad.", _create_window_usb_tools, false);
+}
+
+static void _create_tools_classic_arc_rcm_pkg12(lv_obj_t *parent)
+{
+	_set_classic_tab_flex(parent);
+
+	lv_obj_t *h1 = _create_classic_section(parent, "Misc");
+	_create_classic_btn(h1, SYMBOL_DIRECTORY"  Fix Archive Bit",
+		"Fix the archive bit on every folder. #FF8000 Use this when HOS reports corrupted data.#", _create_window_unset_abit_tool, true);
+	_create_classic_btn(h1, SYMBOL_KEYBOARD"  Calibrate Touchscreen",
+		"Fix taps that land off target in Nyx and HOS.", _create_mbox_fix_touchscreen, false);
+
+	lv_obj_t *h2 = _create_classic_section(parent, "Others");
+
+	lv_obj_t *btn = lv_button_create(h2);
+	nyx_create_onoff_button(h2, btn, SYMBOL_REFRESH"  AutoRCM", _create_mbox_autorcm_status, hekate_bg != NULL);
+	lv_obj_set_checked(btn, get_set_autorcm_status(false));
+	nyx_generic_onoff_toggle(btn);
+	if (h_cfg.rcm_patched)
+		lv_obj_set_disabled(btn, true);
+	autorcm_btn = btn;
+	nyx_hint_create(h2, h_cfg.rcm_patched ?
+		"Enter RCM without a jig. #FF8000 Not available on patched units.#" :
+		"Enter RCM without a jig. #FF3C28 It needs a custom bootloader to boot.#");
+
+	_create_classic_btn(h2, SYMBOL_MODULES"  Dump Package1/2",
+		"Save and decrypt package1 and package2 from the eMMC, split into their parts.", _create_window_dump_pk12_tool, false);
+}
+
+static void _create_tools_classic_files(lv_obj_t *parent)
+{
+	_set_classic_tab_flex(parent);
+
+	lv_obj_t *h1 = _create_classic_section(parent, "Files");
+	_create_classic_btn(h1, SYMBOL_DIRECTORY"  File Browser",
+		"Browse and edit the files on the SD card.", create_window_file_browser, true);
+
+	lv_obj_t *h2 = _create_classic_section(parent, "Checks");
+	_create_classic_btn(h2, SYMBOL_OK"  Boot Check",
+		"Check that your Atmosphère supports the firmware on the sysMMC and the emuMMC.", create_window_boot_check, true);
+}
+
+/// Tools tab of the classic layout
+static void _create_tab_tools_classic(lv_obj_t *parent)
+{
+	lv_obj_set_scrollable(parent, false);
+
+	lv_obj_t *tv = lv_tabview_create(parent);
+	lv_tabview_set_tab_bar_position(tv, LV_DIR_BOTTOM);
+	lv_tabview_set_tab_bar_size(tv, LV_DPI / 2);
+	lv_obj_set_size(tv, LV_HOR_RES, LV_PCT(100));
+	lv_obj_set_scrollable(lv_tabview_get_content(tv), false);
+
+	lv_obj_t *tab1 = lv_tabview_add_tab(tv, "eMMC "SYMBOL_DOT" SD Partitions "SYMBOL_DOT" USB");
+	lv_obj_t *tab2 = lv_tabview_add_tab(tv, "Arch bit "SYMBOL_DOT" RCM "SYMBOL_DOT" Touch "SYMBOL_DOT" Pkg1/2");
+	lv_obj_t *tab3 = lv_tabview_add_tab(tv, "Files "SYMBOL_DOT" Boot Check");
+
+	lv_obj_t *tab_bar = lv_tabview_get_tab_bar(tv);
+	for (u32 i = 0; i < lv_obj_get_child_count(tab_bar); i++)
+		lv_obj_set_style_border_side(lv_obj_get_child(tab_bar, i), LV_BORDER_SIDE_TOP, 0);
+
+	_create_tools_classic_emmc_sd_usb(tab1);
+	_create_tools_classic_arc_rcm_pkg12(tab2);
+	_create_tools_classic_files(tab3);
+
+	lv_tabview_set_active(tv, 0, LV_ANIM_OFF);
+}
+
 void create_tab_tools(lv_obj_t *parent)
 {
+	if (n_cfg.classic)
+	{
+		_create_tab_tools_classic(parent);
+		return;
+	}
+
 	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 	lv_obj_set_style_pad_top(parent, LV_DPI / 6, 0);

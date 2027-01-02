@@ -1511,8 +1511,165 @@ static lv_obj_t *_create_slider_row(lv_obj_t *parent, const char *name, int32_t 
 	return slider;
 }
 
+static lv_result_t _layout_action(lv_obj_t *ddlist)
+{
+	u32 classic = lv_dropdown_get_selected(ddlist);
+	if (n_cfg.classic != classic)
+	{
+		n_cfg.classic = classic;
+		_display_option_apply();
+	}
+
+	return LV_RESULT_OK;
+}
+
+static void _create_sep(lv_obj_t *parent)
+{
+	lv_obj_t *line = nyx_line_create(parent, LV_PCT(100), 1);
+	lv_obj_set_style_margin_ver(line, LV_DPI / 14, 0);
+}
+
+static void _set_classic_flex(lv_obj_t *parent)
+{
+	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_top(parent, LV_DPI / 6, 0);
+}
+
+/// Nyx Settings window of the classic layout
+lv_result_t create_win_nyx_options(lv_obj_t *parent_btn)
+{
+	lv_obj_t *win = nyx_create_standard_window(SYMBOL_HOME" Nyx Settings", NULL);
+	_set_classic_flex(win);
+
+	lv_obj_t *c1 = nyx_section_create(win, NULL, (LV_HOR_RES / 9) * 4);
+	lv_obj_t *c2 = nyx_section_create(win, NULL, (LV_HOR_RES / 9) * 4);
+
+	nyx_btn_create(c1, SYMBOL_COPY" Color Theme", _create_window_nyx_colors);
+	nyx_btn_create(c1, SYMBOL_CAMERA" Wallpaper", _create_window_wallpaper);
+
+	_create_sep(c1);
+
+	_create_dropdown_row(c1, SYMBOL_HOME" Home Screen",
+		"Main menu\n"
+		"All Configs\n"
+		"Launch\n"
+		"More Configs",
+		n_cfg.home_screen, _home_screen_action);
+	_create_options_hint(c1, "#FF8000 All Configs# fills empty Launch slots with More Configs.");
+
+	_create_sep(c1);
+
+	_create_onoff_row(c1, SYMBOL_GPS" 5 Entries Per Row", _entries_columns_action, n_cfg.entries_5_col);
+	_create_onoff_row(c1, SYMBOL_LIST" Launch List", _launch_list_action, n_cfg.launch_list);
+	nyx_btn_create(c1, SYMBOL_EDIT" Boot Entries", create_window_boot_entries);
+
+	_create_sep(c1);
+
+	_create_onoff_row(c1, SYMBOL_USB" USB Control", _usb_ctrl_action, n_cfg.usb_ctrl);
+	_create_options_hint(c1, "Control the console from a PC over USB.");
+
+	_create_onoff_row(c1, SYMBOL_KEYBOARD" Bluetooth", _bluetooth_action, n_cfg.bt_enable);
+	_create_options_hint(c1, "Use Joy-Cons wirelessly. Attach each one once to pair.");
+
+	nyx_btn_create(c2, SYMBOL_DOWNLOAD" Dump Joy-Con BT", _joycon_info_dump_action);
+	nyx_hint_create(c2, "Save the Joy-Con pairing keys for #C7EA46 Android# and #C7EA46 Linux#.");
+
+	_create_sep(c2);
+
+	_create_dropdown_row(c2, SYMBOL_MODULES_ALT" Data Verification",
+		"Off (Fastest)\n"
+		"Sparse (Fast)\n"
+		"Full (Slow)\n"
+		"Full (Hashes)",
+		n_cfg.verification, _data_verification_action);
+	_create_options_hint(c2, "How backups and restores are checked.");
+
+	_create_dropdown_row(c2, SYMBOL_BRIGHTNESS" TV Resolution",
+		"1080p\n"
+		"720p",
+		n_cfg.tv_mode, _tv_mode_action);
+
+	nyx_btn_create(c2, SYMBOL_CLOCK" Date & Time", _create_mbox_clock_edit);
+
+	_create_sep(c2);
+
+	_create_dropdown_row(c2, "Layout",
+		"Sidebar\n"
+		"Classic",
+		n_cfg.classic, _layout_action);
+	_create_dropdown_row(c2, "Text Size",
+		"Normal\n"
+		"Large",
+		n_cfg.large_text, _text_size_action);
+	_create_onoff_row(c2, "High Contrast", _high_contrast_action, n_cfg.high_contrast);
+	_create_onoff_row(c2, "Reduce Motion", _reduce_motion_action, n_cfg.reduce_motion);
+	_create_options_hint(c2, "Changing these reloads Nyx.");
+
+	return LV_RESULT_OK;
+}
+
+/// Options tab of the classic layout, returns the Auto Boot button
+static lv_obj_t *_create_tab_options_classic(lv_obj_t *parent)
+{
+	_set_classic_flex(parent);
+
+	lv_obj_t *c1 = nyx_section_create(parent, NULL, (LV_HOR_RES / 9) * 4);
+	lv_obj_t *c2 = nyx_section_create(parent, NULL, (LV_HOR_RES / 9) * 4);
+
+	lv_obj_t *btn = lv_button_create(c1);
+	nyx_create_onoff_button(c1, btn, SYMBOL_GPS" Auto Boot", _autoboot_hide_delay_action, true);
+	autoboot_btn = btn;
+	_create_options_hint(c1, "Choose the entry or payload to boot when injecting.");
+
+	_create_sep(c1);
+
+	_create_dropdown_row(c1, SYMBOL_CLOCK" Boot Time Delay",
+		"No bootlogo\n"
+		"1 second\n"
+		"2 seconds\n"
+		"3 seconds\n"
+		"4 seconds\n"
+		"5 seconds\n"
+		"6 seconds",
+		h_cfg.bootwait, _autoboot_delay_action);
+	_create_options_hint(c1, "Press #FF8000 VOL-# during the logo to open Enodia.");
+
+	_create_sep(c1);
+
+	_create_onoff_row(c1, SYMBOL_CHIP" Auto NoGC", auto_nogc_toggle, h_cfg.autonogc);
+	_create_options_hint(c1, "Apply the NoGC patch when the fuses are older than the firmware.");
+
+
+	_create_onoff_row(c2, SYMBOL_POWER" Auto HOS Power Off", auto_hos_poweroff_toggle, h_cfg.autohosoff);
+	_create_options_hint(c2, "Power off on the next injection after a HOS shutdown.");
+
+	_create_sep(c2);
+
+	_create_slider_row(c2, SYMBOL_BRIGHTNESS" Backlight", 30, 220, h_cfg.backlight, _slider_brightness_action);
+
+	_create_sep(c2);
+
+	_create_onoff_row(c2, SYMBOL_REFRESH" Update Reboot 2 Payload", _update_r2p_action, h_cfg.updater2p);
+	_create_options_hint(c2, "Keep the reboot payload on Enodia when an entry uses #FF8000 FSS0#.");
+
+	_create_sep(c2);
+
+	_create_onoff_row(c2, SYMBOL_SHUFFLE" Boot Last Entry", _boot_last_action, n_cfg.boot_last);
+	_create_options_hint(c2, "Auto Boot the entry you launched last. Payloads are skipped.");
+
+	return btn;
+}
+
 void create_tab_options(lv_obj_t *parent)
 {
+	if (n_cfg.classic)
+	{
+		_autoboot_hide_delay_action(_create_tab_options_classic(parent));
+		nyx_task_create(_options_autosave, 1000, NULL);
+		return;
+	}
+
 	lv_obj_t *sidebar = nyx_sidebar_create(parent, LV_HOR_RES * 2 / 9);
 
 	lv_obj_t *pane = nyx_cont_create(parent);
@@ -1574,6 +1731,10 @@ void create_tab_options(lv_obj_t *parent)
 		n_cfg.large_text, _text_size_action);
 	_create_onoff_row(look, "High Contrast", _high_contrast_action, n_cfg.high_contrast);
 	_create_onoff_row(look, "Reduce Motion", _reduce_motion_action, n_cfg.reduce_motion);
+	_create_dropdown_row(look, "Layout",
+		"Sidebar\n"
+		"Classic",
+		n_cfg.classic, _layout_action);
 	_create_options_hint(look, "Changing these reloads Nyx.");
 
 	lv_obj_t *disp = _create_options_page(sidebar, pane, OPT_DISPLAY, SYMBOL_BRIGHTNESS, "Display");

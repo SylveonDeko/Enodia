@@ -66,6 +66,7 @@ typedef struct _nyx_config
 	u32 large_text;
 	u32 high_contrast;
 	u32 reduce_motion;
+	u32 classic;
 	char wallpaper[128];
 } nyx_config;
 

@@ -41,12 +41,22 @@ extern volatile nyx_storage_t *nyx_str;
 extern void launch_payload_file(const char *filename);
 extern char *emmcsn_path_impl(char *path, char *sub_dir, char *filename, sdmmc_storage_t *storage);
 
+static lv_result_t _create_window_emmc_parts(lv_obj_t *btn);
+static lv_result_t _create_window_bt_status(lv_obj_t *btn);
+
 static lv_obj_t *info_pane;
 static int32_t info_w;
 
-/// Replaces the shown info view with an empty panel and returns its content
-static lv_obj_t *_info_view()
+/// Replaces the shown info view with an empty panel, or opens a window in the classic layout, and returns its content
+static lv_obj_t *_info_view(const char *title)
 {
+	if (n_cfg.classic)
+	{
+		info_w = LV_HOR_RES;
+
+		return nyx_create_standard_window(title, NULL);
+	}
+
 	lv_obj_clean(info_pane);
 
 	lv_obj_t *content = nyx_create_panel(info_pane);
@@ -593,7 +603,7 @@ static lv_result_t _create_window_hw_info_status(lv_obj_t *btn)
 {
 	u32 uptime_s = get_tmr_s();
 
-	lv_obj_t *win = _info_view();
+	lv_obj_t *win = _info_view(SYMBOL_CIRCUIT" HW & Fuses Info");
 	lv_obj_add_event_cb(nyx_win_from_obj(win), _hw_info_delete, LV_EVENT_DELETE, NULL);
 	nyx_win_add_btn(win, SYMBOL_DOWNLOAD" Dump fuses", _fuse_dump_window_action);
 	nyx_win_add_btn(win, SYMBOL_INFO" CAL0 Info", _create_mbox_cal0);
@@ -1339,7 +1349,7 @@ static void _ipatch_process(u32 offset, u32 value)
 
 static lv_result_t _create_window_bootrom_info_status(lv_obj_t *btn)
 {
-	lv_obj_t *win = _info_view();
+	lv_obj_t *win = _info_view(SYMBOL_CHIP" Bootrom Info");
 	nyx_win_add_btn(win, SYMBOL_DOWNLOAD" Dump Bootrom", _bootrom_dump_window_action);
 
 	lv_obj_t * lb_desc = _info_col(win, info_w / 2 / 3 * 2, true);
@@ -2012,8 +2022,10 @@ static lv_result_t _create_mbox_sd_bench(lv_obj_t * btn)
 
 static lv_result_t _create_window_emmc_info_status(lv_obj_t *btn)
 {
-	lv_obj_t *win = _info_view();
+	lv_obj_t *win = _info_view(SYMBOL_CHIP" Internal eMMC Info");
 	nyx_win_add_btn(win, SYMBOL_CHIP" Read Speed", _create_mbox_emmc_bench);
+	if (n_cfg.classic)
+		nyx_win_add_btn(win, SYMBOL_LIST" Partitions", _create_window_emmc_parts);
 	_info_win_flex(win);
 
 	lv_obj_t * lb_desc = _info_col(win, info_w / 2 / 6 * 2, false);
@@ -2250,7 +2262,7 @@ out_error:;
 /// Shows the GPP partition table of the eMMC
 static lv_result_t _create_window_emmc_parts(lv_obj_t *btn)
 {
-	lv_obj_t *win = _info_view();
+	lv_obj_t *win = _info_view(SYMBOL_LIST" eMMC Partitions");
 	_info_win_flex(win);
 
 	lv_obj_t *lb_desc2 = _info_col(win, LV_PCT(100), true);
@@ -2432,7 +2444,7 @@ out:
 }
 static lv_result_t _create_window_sdcard_info_status(lv_obj_t *btn)
 {
-	lv_obj_t *win = _info_view();
+	lv_obj_t *win = _info_view(SYMBOL_SD" microSD Card Info");
 	if (sd_is_on_emmc())
 	{
 		nyx_label_create(win, "#FF8000 No SD card#\nNot available when booted from eMMC.");
@@ -2960,9 +2972,11 @@ static void _controller_section(lv_obj_t *col, const char *desc, const char *val
 /// Shows the Joy-Cons, or the Bluetooth chip and its links
 static void _controllers_view(bool bt_view)
 {
-	lv_obj_t *win = _info_view();
+	lv_obj_t *win = _info_view(bt_view ? SYMBOL_SHUFFLE" Bluetooth" : SYMBOL_KEYBOARD" Controllers");
 	if (!bt_view)
 		nyx_win_add_btn(win, SYMBOL_KEYBOARD" Test", create_window_jc_test);
+	if (!bt_view && n_cfg.classic)
+		nyx_win_add_btn(win, SYMBOL_SHUFFLE" Bluetooth", _create_window_bt_status);
 
 	char *desc_l = zalloc(SZ_1K), *val_l = zalloc(SZ_1K);
 	char *desc_r = zalloc(SZ_1K), *val_r = zalloc(SZ_1K);
@@ -3055,7 +3069,7 @@ static lv_result_t _create_window_bt_status(lv_obj_t *btn)
 
 static lv_result_t _create_window_battery_status(lv_obj_t *btn)
 {
-	lv_obj_t *win = _info_view();
+	lv_obj_t *win = _info_view(SYMBOL_BATTERY_FULL" Battery Info");
 	nyx_win_add_btn(win, SYMBOL_DOWNLOAD" Dump Fuel Regs", _battery_dump_window_action);
 	_info_win_flex(win);
 
@@ -3396,8 +3410,82 @@ static void _info_tab_changed(lv_event_t *e)
 		_info_build(NULL);
 }
 
+static lv_obj_t *_create_classic_row(lv_obj_t *parent)
+{
+	lv_obj_t *row = nyx_cont_create(parent);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_column(row, LV_DPI / 10, 0);
+
+	return row;
+}
+
+static lv_obj_t *_create_classic_btn(lv_obj_t *parent, const char *text, nyx_action_t action)
+{
+	lv_obj_t *btn = nyx_btn_create(parent, text, action);
+	nyx_btn_bg_transp(btn);
+
+	return btn;
+}
+
+static void _create_classic_sep(lv_obj_t *parent)
+{
+	lv_obj_t *line = nyx_line_create(parent, LV_PCT(100), 1);
+	lv_obj_set_style_margin_ver(line, LV_DPI / 10, 0);
+}
+
+/// Console Info tab of the classic layout
+static void _create_tab_info_classic(lv_obj_t *parent)
+{
+	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_top(parent, LV_DPI / 4, 0);
+
+	lv_obj_t *h1 = nyx_section_create(parent, "SoC & HW Info", (LV_HOR_RES / 9) * 4);
+
+	lv_obj_t *row = _create_classic_row(h1);
+	_create_classic_btn(row, SYMBOL_CHIP"  Bootrom", _create_window_bootrom_info_status);
+	lv_obj_t *btn = _create_classic_btn(row, SYMBOL_KEY"  Lockpick", create_mbox_lockpick);
+
+	bool lockpick = lockpick_exists_check();
+	lv_obj_set_disabled(btn, !lockpick);
+	nyx_hint_create(h1, lockpick ?
+		"View the Ipatches and dump the BootROM. Or derive every key with #C7EA46 Lockpick RCM#." :
+		"View the Ipatches and dump the BootROM. #FFDD00 Lockpick_RCM.bin is missing or old.#");
+
+	_create_classic_sep(h1);
+
+	row = _create_classic_row(h1);
+	_create_classic_btn(row, SYMBOL_CIRCUIT"  HW & Fuses", _create_window_hw_info_status);
+	_create_classic_btn(row, SYMBOL_SHUFFLE"  KFuses", create_window_kfuse_dump);
+
+	nyx_hint_create(h1,
+		"View and dump the #C7EA46 Fuses# and #C7EA46 KFuses#, and see the #C7EA46 DRAM#, #C7EA46 screen# and #C7EA46 touch panel#.");
+
+	lv_obj_t *h2 = nyx_section_create(parent, "Storage & Battery Info", (LV_HOR_RES / 9) * 4);
+
+	row = _create_classic_row(h2);
+	_create_classic_btn(row, SYMBOL_CHIP"  eMMC", _create_window_emmc_info_status);
+	_create_classic_btn(row, SYMBOL_SD"  microSD", _create_window_sdcard_info_status);
+
+	nyx_hint_create(h2, "View the eMMC or microSD and their partitions, and test their speed.");
+
+	_create_classic_sep(h2);
+
+	row = _create_classic_row(h2);
+	_create_classic_btn(row, SYMBOL_BATTERY_FULL"  Battery", _create_window_battery_status);
+	_create_classic_btn(row, SYMBOL_KEYBOARD"  Controllers", _create_window_controllers_status);
+
+	nyx_hint_create(h2, "View the battery, the charger, the Joy-Cons and the Bluetooth chip.");
+}
+
 void create_tab_info(lv_obj_t *parent)
 {
+	if (n_cfg.classic)
+	{
+		_create_tab_info_classic(parent);
+		return;
+	}
+
 	static const char *symbols[] = { SYMBOL_CIRCUIT, SYMBOL_CHIP, SYMBOL_CHIP, SYMBOL_LIST, SYMBOL_SD, SYMBOL_BATTERY_FULL, SYMBOL_KEYBOARD, SYMBOL_SHUFFLE };
 	static const char *names[] = { "HW & Fuses", "Bootrom", "eMMC", "Partitions", "microSD", "Battery", "Controllers", "Bluetooth" };
 

@@ -1039,7 +1039,6 @@ static void _fts_touch_read(lv_indev_t *indev, lv_indev_data_t *data)
 static lv_obj_t *main_tv;
 static u32 scr_base_children;
 
-// L and R step through the tabs while nothing covers them, Home closes the open windows and shows Home
 /// Switches tabs and tells tab change listeners
 static void _tab_set(u32 idx)
 {
@@ -1050,6 +1049,20 @@ static void _tab_set(u32 idx)
 	lv_obj_send_event(main_tv, LV_EVENT_VALUE_CHANGED, NULL);
 }
 
+/// Topmost window or message box over the tabs, skipping dropdown lists
+static lv_obj_t *_top_cover(lv_obj_t *scr)
+{
+	for (int32_t i = (int32_t)lv_obj_get_child_count(scr) - 1; i >= (int32_t)scr_base_children; i--)
+	{
+		lv_obj_t *obj = lv_obj_get_child(scr, i);
+		if (!lv_obj_check_type(obj, &lv_dropdownlist_class))
+			return obj;
+	}
+
+	return NULL;
+}
+
+// L and R step through the tabs while nothing covers them, Home closes the open windows and shows Home
 static void _jc_shortcuts(u32 buttons)
 {
 	static bool l_prev, r_prev, home_prev;
@@ -1068,9 +1081,9 @@ static void _jc_shortcuts(u32 buttons)
 
 	if (home_edge)
 	{
-		for (u32 i = 0; i < 8 && lv_obj_get_child_count(scr) > scr_base_children; i++)
+		lv_obj_t *win;
+		for (u32 i = 0; i < 8 && (win = _top_cover(scr)); i++)
 		{
-			lv_obj_t *win = lv_obj_get_child(scr, -1);
 			lv_obj_t *btn = _obj_is_win(win) ? lv_obj_get_user_data(win) : NULL;
 			nyx_action_t action = btn ? nyx_obj_get_action(btn) : NULL;
 			if (!action)
@@ -1080,13 +1093,13 @@ static void _jc_shortcuts(u32 buttons)
 		}
 		close_btn = NULL;
 
-		if (lv_obj_get_child_count(scr) <= scr_base_children)
+		if (!_top_cover(scr))
 			_tab_set(1);
 
 		return;
 	}
 
-	if ((!l_edge && !r_edge) || lv_obj_get_child_count(scr) > scr_base_children)
+	if ((!l_edge && !r_edge) || _top_cover(scr))
 		return;
 
 	u32 cur = lv_tabview_get_tab_active(main_tv);
@@ -3160,6 +3173,12 @@ static void _create_tab_home(lv_obj_t *parent)
 	lv_obj_set_style_pad_right(bar, 65, 0);
 	lv_obj_set_style_pad_column(bar, LV_DPI / 6, 0);
 	lv_obj_set_pos(bar, 0, 180 + 256 + LV_DPI / 3);
+
+	if (n_cfg.classic)
+	{
+		nyx_btn_bg_transp(nyx_btn_create(bar, SYMBOL_SETTINGS"  Nyx Settings", create_win_nyx_options));
+		lv_obj_set_flex_grow(nyx_cont_create(bar), 1);
+	}
 
 	lv_obj_t *btn_reload = nyx_btn_create(bar, SYMBOL_REFRESH"  Reload", _create_mbox_reload);
 	nyx_btn_bg_transp(btn_reload);

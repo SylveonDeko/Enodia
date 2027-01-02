@@ -70,6 +70,7 @@ void set_nyx_default_configuration()
 	n_cfg.large_text     = 0;
 	n_cfg.high_contrast  = 0;
 	n_cfg.reduce_motion  = 0;
+	n_cfg.classic        = 0;
 	n_cfg.wallpaper[0]   = 0;
 }
 
@@ -292,6 +293,10 @@ int create_nyx_config_entry(bool force_unmount)
 
 	f_puts("\nreducemotion=", &fp);
 	itoa(n_cfg.reduce_motion, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\nlayout=", &fp);
+	itoa(n_cfg.classic, lbuf, 10);
 	f_puts(lbuf, &fp);
 
 	if (n_cfg.wallpaper[0])

@@ -20,6 +20,8 @@
 #include <libs/lvgl/lvgl.h>
 
 void first_time_clock_edit(void *param);
+// Nyx Settings window of the classic layout
+lv_result_t create_win_nyx_options(lv_obj_t *parent_btn);
 void create_tab_options(lv_obj_t *parent);
 
 #endif

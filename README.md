@@ -33,6 +33,8 @@ Please report bugs here, not to hekate.
 - Boot Check in Tools tells you if the Atmosphère on your SD card supports the firmware on the sysMMC and the emuMMC.
 - Console Info shows each Joy-Con's battery level and firmware and has a test for the buttons and stick drift. Its microSD page can test the card's read and write speed.
 - The Appearance page of Options has a wallpaper picker, corner styles and a larger text size, along with high contrast and reduce motion.
+- The Layout setting in Appearance brings back the hekate tab layout for anyone used to it.
+- The Layout setting in Appearance brings back the hekate tab layout for anyone used to it.
 - L and R switch tabs and Home closes the open window, while the d-pad moves to whatever is closest in the direction you press.
 - Exception screens show the registers of the faulting code.
 
@@ -229,6 +231,7 @@ Use `Options` in Nyx to edit the following configuration:
 | textsize=0         | 1: Large text.                                             |
 | contrast=0         | 1: High contrast.                                          |
 | reducemotion=0     | 1: Turns off animations.                                   |
+| layout=0           | 0: Sidebar, 1: Classic hekate layout.                      |
 | ------------------ | ----- *The following can be edited via nyx.ini only* ----- |
 | umsemmcrw=0        | 1: eMMC/emuMMC UMS will be mounted as writable by default. |
 | jcdisable=0        | 1: Disables Joycon driver completely.                      |

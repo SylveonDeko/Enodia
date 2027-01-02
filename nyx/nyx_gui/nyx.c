@@ -280,6 +280,8 @@ skip_main_cfg_parse:
 					n_cfg.high_contrast  = atoi(kv->val) == 1;
 				else if (!strcmp("reducemotion", kv->key))
 					n_cfg.reduce_motion  = atoi(kv->val) == 1;
+				else if (!strcmp("layout",       kv->key))
+					n_cfg.classic        = atoi(kv->val) == 1;
 				else if (!strcmp("wallpaper",    kv->key))
 				{
 					strncpy(n_cfg.wallpaper, kv->val, sizeof(n_cfg.wallpaper) - 1);
