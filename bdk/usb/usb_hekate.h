@@ -29,9 +29,20 @@
 #define SC_HEKATE_PAD         0xC7
 #define SC_HEKATE_CHARGER     0xC8
 #define SC_HEKATE_TYPEC       0xC9
+#define SC_HEKATE_TIME        0xCA
+#define SC_HEKATE_FILE        0xCB
 
-#define HEKATE_USB_PROTO      3
+#define HEKATE_FILE_OPEN_WRITE 1
+#define HEKATE_FILE_WRITE      2
+#define HEKATE_FILE_OPEN_READ  3
+#define HEKATE_FILE_READ       4
+#define HEKATE_FILE_CLOSE      5
+#define HEKATE_FILE_MKDIR      6
+#define HEKATE_FILE_SIZE       7
+
+#define HEKATE_USB_PROTO      4
 #define HEKATE_USB_TEXT_MAX   256
+#define HEKATE_USB_PATH_MAX   256
 #define HEKATE_USB_ENTRIES_SZ 4096
 #define HEKATE_USB_SCREEN_W   1280
 #define HEKATE_USB_SCREEN_H   720
@@ -70,5 +81,15 @@ int  usb_hekate_get_touch(u32 *x, u32 *y);
 // Joy-Con buttons held from the host, in the joycon report layout
 void usb_hekate_set_pad(u32 buttons);
 u32  usb_hekate_get_pad();
+// Local time from the host, taken once by Nyx
+void usb_hekate_set_time(u32 epoch);
+bool usb_hekate_take_time(u32 *epoch);
+// One SD file open at a time for host transfers
+int  usb_hekate_file_open(const char *path, bool write, u32 size);
+int  usb_hekate_file_write(const void *buf, u32 len);
+int  usb_hekate_file_read(void *buf, u32 len, u32 *got);
+u64  usb_hekate_file_size();
+void usb_hekate_file_close();
+int  usb_hekate_mkdir(const char *path);
 
 #endif

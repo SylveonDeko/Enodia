@@ -24,6 +24,7 @@
 #include <mem/heap.h>
 #include <sec/se.h>
 #include <storage/emmc.h>
+#include <storage/nx_emmc_bis.h>
 #include <storage/sd.h>
 #include <storage/sdmmc.h>
 #include <utils/types.h>
@@ -56,10 +57,21 @@ static u32 emu_offset = 0;
 static emmc_part_t *system_part = NULL;
 static u32 *cache_lookup_tbl = (u32 *)NX_BIS_LOOKUP_ADDR;
 static bis_cache_t *bis_cache = (bis_cache_t *)NX_BIS_CACHE_ADDR;
+static nx_emmc_bis_reader_t raw_reader;
+
+static int _nx_emmc_bis_raw_read(u32 sector, u32 count, void *buff)
+{
+	if (raw_reader)
+		return raw_reader(system_part->lba_start + sector, count, buff);
+	if (!emu_offset)
+		return emmc_part_read(system_part, sector, count, buff);
+
+	return sdmmc_storage_read(&sd_storage, emu_offset + system_part->lba_start + sector, count, buff);
+}
 
 static int nx_emmc_bis_write_block(u32 sector, u32 count, void *buff, bool flush)
 {
-	if (!system_part)
+	if (!system_part || raw_reader)
 		return 3; // Not ready.
 
 	int res;
@@ -155,10 +167,7 @@ static int nx_emmc_bis_read_block_normal(u32 sector, u32 count, void *buff)
 	u32  sector_in_cluster = sector % BIS_CLUSTER_SECTORS;
 
 	// If not reading from cache, do a regular read and decrypt.
-	if (!emu_offset)
-		res = emmc_part_read(system_part, sector, count, bis_cache->dma_buff);
-	else
-		res = sdmmc_storage_read(&sd_storage, emu_offset + system_part->lba_start + sector, count, bis_cache->dma_buff);
+	res = _nx_emmc_bis_raw_read(sector, count, bis_cache->dma_buff);
 	if (res)
 		return 1; // R/W error.
 
@@ -212,10 +221,7 @@ static int nx_emmc_bis_read_block_cached(u32 sector, u32 count, void *buff)
 	cache_lookup_tbl[cluster] = bis_cache->top_idx;
 
 	// Read the whole cluster the sector resides in.
-	if (!emu_offset)
-		res = emmc_part_read(system_part, cluster_sector, BIS_CLUSTER_SECTORS, bis_cache->dma_buff);
-	else
-		res = sdmmc_storage_read(&sd_storage, emu_offset + system_part->lba_start + cluster_sector, BIS_CLUSTER_SECTORS, bis_cache->dma_buff);
+	res = _nx_emmc_bis_raw_read(cluster_sector, BIS_CLUSTER_SECTORS, bis_cache->dma_buff);
 	if (res)
 		return 1; // R/W error.
 
@@ -322,4 +328,10 @@ void nx_emmc_bis_end()
 {
 	_nx_emmc_bis_flush_cache();
 	system_part = NULL;
+	raw_reader = NULL;
+}
+
+void nx_emmc_bis_set_reader(nx_emmc_bis_reader_t reader)
+{
+	raw_reader = reader;
 }

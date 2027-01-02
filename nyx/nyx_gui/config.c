@@ -64,6 +64,13 @@ void set_nyx_default_configuration()
 	n_cfg.jc_force_right = 0;
 	n_cfg.bt_enable      = 0;
 	n_cfg.bpmp_clock     = 0;
+	n_cfg.boot_last      = 0;
+	n_cfg.tv_mode        = 0;
+	n_cfg.corners        = 0;
+	n_cfg.large_text     = 0;
+	n_cfg.high_contrast  = 0;
+	n_cfg.reduce_motion  = 0;
+	n_cfg.wallpaper[0]   = 0;
 }
 
 int create_config_entry()
@@ -262,6 +269,36 @@ int create_nyx_config_entry(bool force_unmount)
 	f_puts("\nbluetooth=", &fp);
 	itoa(n_cfg.bt_enable, lbuf, 10);
 	f_puts(lbuf, &fp);
+
+	f_puts("\nbootlast=", &fp);
+	itoa(n_cfg.boot_last, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\ntvmode=", &fp);
+	itoa(n_cfg.tv_mode, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\ncorners=", &fp);
+	itoa(n_cfg.corners, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\ntextsize=", &fp);
+	itoa(n_cfg.large_text, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\ncontrast=", &fp);
+	itoa(n_cfg.high_contrast, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\nreducemotion=", &fp);
+	itoa(n_cfg.reduce_motion, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	if (n_cfg.wallpaper[0])
+	{
+		f_puts("\nwallpaper=", &fp);
+		f_puts(n_cfg.wallpaper, &fp);
+	}
 
 	f_puts("\nbpmpclock=", &fp);
 	itoa(n_cfg.bpmp_clock, lbuf, 10);

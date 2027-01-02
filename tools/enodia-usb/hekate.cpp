@@ -38,6 +38,12 @@ constexpr uint8_t SC_HEKATE_TOUCH = 0xC6;
 constexpr uint8_t SC_HEKATE_PAD = 0xC7;
 constexpr uint8_t SC_HEKATE_CHARGER = 0xC8;
 constexpr uint8_t SC_HEKATE_TYPEC = 0xC9;
+constexpr uint8_t SC_HEKATE_TIME = 0xCA;
+constexpr uint8_t SC_HEKATE_FILE = 0xCB;
+
+enum : uint8_t { FileOpenWrite = 1, FileWrite, FileOpenRead, FileRead, FileClose, FileMkdir, FileSize };
+
+constexpr uint32_t kFileChunk = 512u << 10;
 
 constexpr size_t   kChunk = 4u << 20;
 constexpr uint64_t kSplit = 2ull << 30;
@@ -520,4 +526,138 @@ bool HekateDevice::openUart(const std::string &tty)
 		return false;
 	}
 	return true;
+}
+
+bool HekateDevice::setTime(uint32_t localEpoch)
+{
+	error_.clear();
+	uint8_t cdb[10] = { SC_HEKATE_TIME, 0, (uint8_t)(localEpoch >> 24), (uint8_t)(localEpoch >> 16), (uint8_t)(localEpoch >> 8), (uint8_t)localEpoch, 0, 0, 0, 0 };
+	return dev_->command(cdb, ScsiDir::None, {}, 2000);
+}
+
+bool HekateDevice::fileCommand(uint8_t op, ScsiDir dir, std::span<uint8_t> data, unsigned timeoutMs, uint32_t arg)
+{
+	uint32_t len = (uint32_t)data.size();
+	uint8_t cdb[10] = { SC_HEKATE_FILE, op, (uint8_t)(arg >> 24), (uint8_t)(arg >> 16), (uint8_t)(arg >> 8), (uint8_t)arg, (uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
+	return dev_->command(cdb, dir, data, timeoutMs);
+}
+
+bool HekateDevice::sendPath(uint8_t op, const std::string &path, uint32_t arg)
+{
+	std::vector<uint8_t> data(path.begin(), path.end());
+	return fileCommand(op, ScsiDir::FromHost, data, 30000, arg);
+}
+
+bool HekateDevice::push(const std::string &local, const std::string &remote, const HekateProgress &progress)
+{
+	error_.clear();
+	if (info_.proto < 4 || !controlOnly())
+	{
+		error_ = "file transfer needs USB control mode on a newer Nyx";
+		return false;
+	}
+
+	std::ifstream in(local, std::ios::binary);
+	if (!in)
+	{
+		error_ = "cannot read " + local;
+		return false;
+	}
+	in.seekg(0, std::ios::end);
+	uint64_t total = (uint64_t)in.tellg();
+	in.seekg(0);
+
+	for (size_t slash = remote.find('/'); slash != std::string::npos; slash = remote.find('/', slash + 1))
+		if (slash && !sendPath(FileMkdir, remote.substr(0, slash)))
+		{
+			error_ = "cannot create " + remote.substr(0, slash);
+			return false;
+		}
+
+	if (total > 0xFFFFFFFFull)
+	{
+		error_ = local + " is over 4 GB";
+		return false;
+	}
+	if (!sendPath(FileOpenWrite, remote, (uint32_t)total))
+	{
+		error_ = "cannot create " + remote;
+		return false;
+	}
+
+	std::vector<uint8_t> buf(kFileChunk);
+	uint64_t done = 0;
+	bool ok = true;
+	while (ok && done < total)
+	{
+		uint32_t len = (uint32_t)std::min<uint64_t>(buf.size(), total - done);
+		in.read((char *)buf.data(), len);
+		ok = in && fileCommand(FileWrite, ScsiDir::FromHost, {buf.data(), len}, 30000);
+		done += len;
+		if (ok && progress && !progress("push", done, total))
+			ok = false;
+	}
+
+	bool closed = fileCommand(FileClose, ScsiDir::None, {}, 10000);
+	if (ok && !closed)
+		error_ = "cannot finish " + remote;
+	else if (!ok && error_.empty())
+		error_ = "write failed on " + remote;
+
+	return ok && closed;
+}
+
+bool HekateDevice::pull(const std::string &remote, const std::string &local, const HekateProgress &progress)
+{
+	error_.clear();
+	if (info_.proto < 4 || !controlOnly())
+	{
+		error_ = "file transfer needs USB control mode on a newer Nyx";
+		return false;
+	}
+
+	if (!sendPath(FileOpenRead, remote))
+	{
+		error_ = "cannot open " + remote;
+		return false;
+	}
+
+	uint8_t sizeBuf[8] = {};
+	bool ok = fileCommand(FileSize, ScsiDir::ToHost, sizeBuf);
+	uint64_t total = 0;
+	for (int k = 7; k >= 0; k--)
+		total = (total << 8) | sizeBuf[k];
+
+	std::ofstream out;
+	if (ok)
+	{
+		out.open(local, std::ios::binary | std::ios::trunc);
+		if (!out)
+		{
+			error_ = "cannot write " + local;
+			ok = false;
+		}
+	}
+
+	std::vector<uint8_t> buf(kFileChunk);
+	uint64_t done = 0;
+	while (ok && done < total)
+	{
+		uint32_t len = (uint32_t)std::min<uint64_t>(buf.size(), total - done);
+		ok = fileCommand(FileRead, ScsiDir::ToHost, {buf.data(), len}, 30000);
+		if (ok)
+		{
+			out.write((const char *)buf.data(), len);
+			ok = (bool)out;
+		}
+		done += len;
+		if (ok && progress && !progress("pull", done, total))
+			ok = false;
+	}
+
+	fileCommand(FileClose, ScsiDir::None, {}, 10000);
+	if (!ok && error_.empty())
+		error_ = "read failed on " + remote;
+
+	return ok;
 }

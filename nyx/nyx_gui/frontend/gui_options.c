@@ -24,6 +24,9 @@
 #include "gui_tools.h"
 #include "gui_info.h"
 #include "gui_bt.h"
+#include "gui_dock.h"
+#include "gui_entries.h"
+#include "gui_files.h"
 #include "../config.h"
 #include <libs/lvgl/lvgl.h>
 
@@ -36,16 +39,6 @@ static bool autoboot_first_time = true;
 
 static bool ini_changes_made = false;
 static bool nyx_changes_made = false;
-
-void nyx_options_clear_ini_changes_made()
-{
-	ini_changes_made = false;
-}
-
-bool nyx_options_get_ini_changes_made()
-{
-	return ini_changes_made;
-}
 
 static lv_result_t auto_hos_poweroff_toggle(lv_obj_t *btn)
 {
@@ -116,8 +109,38 @@ static lv_result_t _autoboot_disable_action(lv_obj_t *btn)
 	return nyx_win_close_action(btn);
 }
 
+#define BOOT_ONCE_PATH "bootloader/enodia/bootonce"
+
+static bool boot_once;
+
+static lv_result_t _boot_once_toggle(lv_obj_t *btn)
+{
+	boot_once = lv_obj_is_checked(btn);
+
+	return nyx_generic_onoff_toggle(btn);
+}
+
+static lv_result_t _boot_once_set(lv_obj_t *btn, bool list)
+{
+	char buf[16];
+	s_printf(buf, "%d %d\n", lv_obj_get_index(btn) + 1, list);
+
+	sd_mount();
+	f_mkdir("bootloader/enodia");
+	int res = sd_save_to_file(buf, strlen(buf), BOOT_ONCE_PATH);
+	sd_unmount();
+
+	nyx_toast(res ? "Failed to save" : "Boots on the next start only");
+	_autoboot_btn_refresh();
+
+	return nyx_win_close_action(btn);
+}
+
 static lv_result_t _autoboot_enable_main_action(lv_obj_t *btn)
 {
+	if (boot_once)
+		return _boot_once_set(btn, false);
+
 	h_cfg.autoboot = lv_obj_get_index(btn) + 1;
 	h_cfg.autoboot_list = 0;
 	ini_changes_made = true;
@@ -129,6 +152,9 @@ static lv_result_t _autoboot_enable_main_action(lv_obj_t *btn)
 
 static lv_result_t _autoboot_enable_more_action(lv_obj_t *btn)
 {
+	if (boot_once)
+		return _boot_once_set(btn, true);
+
 	h_cfg.autoboot = lv_obj_get_index(btn) + 1;
 	h_cfg.autoboot_list = 1;
 	ini_changes_made = true;
@@ -142,6 +168,8 @@ static void _create_autoboot_window()
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_GPS" Auto Boot", _win_autoboot_close_action);
 	nyx_win_add_btn_left(win, SYMBOL_POWER" Disable", _autoboot_disable_action);
+	nyx_win_add_toggle_left(win, SYMBOL_REFRESH" Boot Once", _boot_once_toggle);
+	boot_once = false;
 	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(win, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 	lv_obj_set_style_pad_top(win, LV_DPI / 4, 0);
@@ -244,6 +272,17 @@ static lv_result_t _data_verification_action(lv_obj_t *ddlist)
 	return LV_RESULT_OK;
 }
 
+static lv_result_t _boot_last_action(lv_obj_t *btn)
+{
+	n_cfg.boot_last = !n_cfg.boot_last;
+	nyx_changes_made = true;
+
+	lv_obj_set_checked(btn, n_cfg.boot_last);
+	nyx_generic_onoff_toggle(btn);
+
+	return LV_RESULT_OK;
+}
+
 static lv_result_t _launch_list_action(lv_obj_t *btn)
 {
 	n_cfg.launch_list = !n_cfg.launch_list;
@@ -309,23 +348,6 @@ static lv_result_t _entries_columns_action(lv_obj_t *btn)
 	return LV_RESULT_OK;
 }
 
-static lv_result_t _save_nyx_options_action(lv_obj_t *btn)
-{
-	static const char * mbox_btn_map[] = {"\251", "\222OK!", "\251", ""};
-
-	int res = !create_nyx_config_entry(true);
-
-	nyx_changes_made = false;
-
-	if (res)
-		nyx_toast(SYMBOL_OK" Nyx configuration saved");
-	else
-		nyx_mbox_create("#FF8000 Nyx Configuration#\n\n#FFDD00 Failed to save the configuration#\n#FFDD00 to sd card!#",
-			mbox_btn_map, NULL, LV_DPI * 6);
-
-	return LV_RESULT_OK;
-}
-
 static void _create_color_button(lv_obj_t *btn, u16 hue, nyx_action_t action)
 {
 	lv_color_t color = hue ? lv_color_hsv_to_rgb(hue, 100, 100) : lv_color_hsv_to_rgb(53, 8, 90);
@@ -376,6 +398,8 @@ typedef struct _color_test_ctxt
 	lv_obj_t *btn_reset;
 	lv_obj_t *btn_apply;
 	lv_obj_t *btn_black;
+	lv_obj_t *corner_btns[3];
+	u32 corners;
 } color_test_ctxt;
 
 color_test_ctxt color_test;
@@ -384,6 +408,7 @@ static lv_result_t _action_win_nyx_colors_save(lv_obj_t *btn)
 {
 	n_cfg.theme_bg    = color_test.bg;
 	n_cfg.theme_color = color_test.hue;
+	n_cfg.corners     = color_test.corners;
 
 	// Save nyx config.
 	create_nyx_config_entry(true);
@@ -549,6 +574,28 @@ static lv_result_t _preset_hue_action(lv_obj_t *btn)
 	return LV_RESULT_OK;
 }
 
+static void _show_corners()
+{
+	static const int32_t radius[] = { 10, 4, 0 };
+	static const int32_t box_radius[] = { 8, 4, 0 };
+
+	for (u32 i = 0; i < ARRAY_SIZE(color_test.corner_btns); i++)
+	{
+		lv_obj_set_checked(color_test.corner_btns[i], i == color_test.corners);
+		lv_obj_set_style_radius(color_test.corner_btns[i], radius[color_test.corners], 0);
+	}
+	lv_obj_set_style_radius(color_test.button, radius[color_test.corners], 0);
+	lv_obj_set_style_radius(color_test.box, box_radius[color_test.corners], 0);
+}
+
+static lv_result_t _corners_action(lv_obj_t *btn)
+{
+	color_test.corners = nyx_obj_get_idx(btn);
+	_show_corners();
+
+	return LV_RESULT_OK;
+}
+
 static const u16 theme_colors[18] = {
 	0, 4, 13, 23, 33, 43, 54, 66, 89, 124, 167, 187, 200, 208, 231, 261, 291, 341
 };
@@ -586,6 +633,112 @@ static lv_obj_t *_create_color_slider(lv_obj_t *parent, int32_t width, int32_t m
 	return slider;
 }
 
+#define WALL_DIR      "bootloader/res"
+#define WALL_DEFAULT  "bootloader/res/background.bmp"
+#define WALL_MAX      64
+
+static char *wall_paths;
+static u32 wall_count;
+static char wall_pick[128];
+
+static void _wallpaper_apply(const char *value)
+{
+	strcpy(n_cfg.wallpaper, value);
+	create_nyx_config_entry(true);
+	reload_nyx(NULL, false);
+}
+
+static lv_result_t _wallpaper_use_action(lv_obj_t *btn)
+{
+	_wallpaper_apply(!strcmp(wall_pick, WALL_DEFAULT) ? "" : wall_pick);
+
+	return LV_RESULT_OK;
+}
+
+static lv_result_t _wallpaper_item_action(lv_obj_t *btn)
+{
+	u32 idx = nyx_obj_get_idx(btn);
+	if (!idx)
+	{
+		_wallpaper_apply("none");
+		return LV_RESULT_OK;
+	}
+
+	if (idx > wall_count)
+		return LV_RESULT_OK;
+
+	strcpy(wall_pick, wall_paths + (idx - 1) * 128);
+	nyx_view_image(wall_pick, SYMBOL_OK" Use", _wallpaper_use_action);
+
+	return LV_RESULT_OK;
+}
+
+static lv_result_t _wallpaper_close_action(lv_obj_t *btn)
+{
+	free(wall_paths);
+	wall_paths = NULL;
+	wall_count = 0;
+
+	return nyx_win_close_action(btn);
+}
+
+static lv_result_t _create_window_wallpaper(lv_obj_t *btn)
+{
+	lv_obj_t *win = nyx_create_standard_window(SYMBOL_CAMERA" Wallpaper", _wallpaper_close_action);
+	lv_obj_t *list = nyx_list_create(win);
+	lv_obj_set_size(list, LV_PCT(100), LV_PCT(100));
+
+	wall_paths = zalloc(WALL_MAX * 128);
+	wall_count = 0;
+
+	bool none = !hekate_bg;
+	lv_obj_t *row = nyx_list_add(list, SYMBOL_CLOSE, "None", _wallpaper_item_action);
+	nyx_obj_set_idx(row, 0);
+	if (none)
+		lv_obj_set_checked(row, true);
+
+	sd_mount();
+
+	DIR dir;
+	FILINFO fno;
+	if (!f_opendir(&dir, WALL_DIR))
+	{
+		while (wall_count < WALL_MAX && !f_readdir(&dir, &fno) && fno.fname[0])
+		{
+			if (fno.fattrib & AM_DIR)
+				continue;
+
+			const char *dot = strrchr(fno.fname, '.');
+			if (!dot || strcasecmp(dot, ".bmp") || strlen(fno.fname) > 100)
+				continue;
+
+			char *path = wall_paths + wall_count * 128;
+			s_printf(path, WALL_DIR"/%s", fno.fname);
+
+			u32 w, h;
+			if (!nyx_bmp_size(path, &w, &h) || w != 1280 || h != 720)
+				continue;
+
+			wall_count++;
+			row = nyx_list_add(list, SYMBOL_CAMERA, fno.fname, _wallpaper_item_action);
+			lv_label_set_recolor(lv_obj_get_child(row, -1), false);
+			nyx_obj_set_idx(row, wall_count);
+
+			bool current = n_cfg.wallpaper[0] ? !strcmp(path, n_cfg.wallpaper) : !strcmp(path, WALL_DEFAULT);
+			if (!none && current)
+				lv_obj_set_checked(row, true);
+		}
+		f_closedir(&dir);
+	}
+
+	sd_unmount();
+
+	if (!wall_count)
+		nyx_list_add(list, NULL, "#FFDD00 Put 1280x720 32-bit BMPs in "WALL_DIR".#", NULL);
+
+	return LV_RESULT_OK;
+}
+
 static lv_result_t _create_window_nyx_colors(lv_obj_t *btn)
 {
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_COPY" Nyx Color Theme", _action_win_nyx_colors_close);
@@ -597,6 +750,7 @@ static lv_result_t _create_window_nyx_colors(lv_obj_t *btn)
 	// Set current theme colors.
 	color_test.bg  = n_cfg.theme_bg;
 	color_test.hue = n_cfg.theme_color;
+	color_test.corners = n_cfg.corners;
 	u32 bg = n_cfg.theme_bg ? n_cfg.theme_bg : 0x2D2D2D;
 	color_test.r = (bg >> 16) & 0xFF;
 	color_test.g = (bg >>  8) & 0xFF;
@@ -647,6 +801,17 @@ static lv_result_t _create_window_nyx_colors(lv_obj_t *btn)
 	color_test.btn_apply = nyx_btn_create(btns, SYMBOL_LIST" Custom Color", _preset_bg_apply);
 	lv_obj_set_width(color_test.btn_apply, LV_PCT(100));
 
+	nyx_label_create(win, "Corners:");
+
+	static const char *const corner_names[] = { "Rounded", "Subtle", "Square" };
+	lv_obj_t *corners = _create_row(win);
+	for (u32 i = 0; i < ARRAY_SIZE(corner_names); i++)
+	{
+		color_test.corner_btns[i] = nyx_btn_create(corners, corner_names[i], _corners_action);
+		lv_obj_set_width(color_test.corner_btns[i], LV_DPI * 5 / 3);
+		nyx_obj_set_idx(color_test.corner_btns[i], i);
+	}
+
 	// Create sample text.
 	nyx_label_create(win, "Accent sample:");
 
@@ -684,6 +849,7 @@ static lv_result_t _create_window_nyx_colors(lv_obj_t *btn)
 
 	_show_new_nyx_color(false);
 	_show_new_nyx_color(true);
+	_show_corners();
 
 
 	return LV_RESULT_OK;
@@ -767,10 +933,6 @@ static lv_result_t _action_clock_edit(lv_obj_t *mbox, u32 btn_idx)
 static lv_result_t _action_clock_edit_save(lv_obj_t *mbox, u32 btn_idx)
 {
 	_action_clock_edit(mbox, btn_idx);
-
-	// Save if changes were made.
-	if (nyx_changes_made)
-		_save_nyx_options_action(NULL);
 
 	return LV_RESULT_INVALID;
 }
@@ -1165,6 +1327,19 @@ disabled_or_cal0_issue:;
 	return LV_RESULT_OK;
 }
 
+static lv_result_t _tv_mode_action(lv_obj_t *ddlist)
+{
+	u32 new_selection = lv_dropdown_get_selected(ddlist);
+	if (n_cfg.tv_mode != new_selection)
+	{
+		n_cfg.tv_mode = new_selection;
+		nyx_changes_made = true;
+		nyx_dock_restart();
+	}
+
+	return LV_RESULT_OK;
+}
+
 static lv_result_t _home_screen_action(lv_obj_t *ddlist)
 {
 	u32 new_selection = lv_dropdown_get_selected(ddlist);
@@ -1177,50 +1352,40 @@ static lv_result_t _home_screen_action(lv_obj_t *ddlist)
 	return LV_RESULT_OK;
 }
 
-static lv_result_t _action_nyx_options_save(lv_obj_t *mbox, u32 btn_idx)
+static void _display_option_apply()
 {
-
-	nyx_mbox_close(mbox);
-
-	if (!btn_idx)
-		_save_nyx_options_action(NULL);
-
-	return LV_RESULT_INVALID;
+	create_nyx_config_entry(true);
+	reload_nyx(NULL, false);
 }
 
-static void _check_nyx_changes()
+static lv_result_t _text_size_action(lv_obj_t *ddlist)
 {
-	if (nyx_changes_made)
+	u32 large = lv_dropdown_get_selected(ddlist);
+	if (n_cfg.large_text != large)
 	{
-
-		static const char * mbox_btn_map[] = { "\222Save", "\222Cancel", "" };
-		lv_obj_t *mbox = nyx_mbox_create(NULL, NULL, NULL, LV_HOR_RES / 9 * 5);
-
-		nyx_mbox_set_text(mbox,
-			"#FF8000 Nyx configuration#\n\n"
-			"You changed the configuration!\n\n"
-			"Do you want to save it?");
-
-		nyx_mbox_add_btns(mbox, mbox_btn_map, _action_nyx_options_save);
-		lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
-
-		nyx_changes_made = false;
+		n_cfg.large_text = large;
+		_display_option_apply();
 	}
+
+	return LV_RESULT_OK;
 }
 
-static lv_result_t _action_win_nyx_options_close(lv_obj_t *btn)
+static lv_result_t _high_contrast_action(lv_obj_t *btn)
 {
-	lv_result_t res = nyx_win_close_action(btn);
+	n_cfg.high_contrast = !n_cfg.high_contrast;
+	nyx_generic_onoff_toggle(btn);
+	_display_option_apply();
 
-	_check_nyx_changes();
-
-	return res;
+	return LV_RESULT_OK;
 }
 
-static void _create_sep(lv_obj_t *parent)
+static lv_result_t _reduce_motion_action(lv_obj_t *btn)
 {
-	lv_obj_t *line = nyx_line_create(parent, LV_PCT(100), 1);
-	lv_obj_set_style_margin_ver(line, LV_DPI / 10, 0);
+	n_cfg.reduce_motion = !n_cfg.reduce_motion;
+	nyx_generic_onoff_toggle(btn);
+	_display_option_apply();
+
+	return LV_RESULT_OK;
 }
 
 static lv_obj_t *_create_dropdown_row(lv_obj_t *parent, const char *name, const char *options, u32 selected, nyx_action_t action)
@@ -1263,128 +1428,107 @@ static lv_obj_t *_create_options_hint(lv_obj_t *parent, const char *text)
 	return label;
 }
 
-static void _set_options_flex(lv_obj_t *parent)
+/// Writes changed settings to hekate_ipl.ini and nyx.ini
+static void _options_autosave(void *param)
 {
-	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-	lv_obj_set_style_pad_top(parent, LV_DPI / 6, 0);
+	if (ini_changes_made)
+	{
+		ini_changes_made = false;
+		bool mounted = sd_get_card_mounted();
+		if (sd_mount() || create_config_entry())
+			nyx_toast(SYMBOL_WARNING" Couldn't save the settings");
+		if (!mounted)
+			sd_unmount();
+	}
+
+	if (nyx_changes_made)
+	{
+		nyx_changes_made = false;
+		if (create_nyx_config_entry(false))
+			nyx_toast(SYMBOL_WARNING" Couldn't save the settings");
+	}
 }
 
-lv_result_t create_win_nyx_options(lv_obj_t *parrent_btn)
+
+enum
 {
-	lv_obj_t *win = nyx_create_standard_window(SYMBOL_HOME" Nyx Settings", _action_win_nyx_options_close);
-	nyx_btn_set_primary(nyx_win_add_btn(win, SYMBOL_SAVE" Save Options", _save_nyx_options_action));
-	_set_options_flex(win);
+	OPT_BOOT,
+	OPT_LAUNCH,
+	OPT_LOOK,
+	OPT_DISPLAY,
+	OPT_CONN,
+	OPT_SYSTEM,
+	OPT_PAGES
+};
 
-	// Create containers to keep content inside.
-	lv_obj_t *sw_h2 = nyx_section_create(win, NULL, (LV_HOR_RES / 9) * 4);
-	lv_obj_t *sw_h3 = nyx_section_create(win, NULL, (LV_HOR_RES / 9) * 4);
+static lv_obj_t *opt_cats[OPT_PAGES];
+static lv_obj_t *opt_pages[OPT_PAGES];
 
-	// Create theme button.
-	nyx_btn_create(sw_h2, SYMBOL_COPY" Color Theme", _create_window_nyx_colors);
-
-	nyx_hint_create(sw_h2, "Customize #C7EA46 Theme# and #C7EA46 Accent# colors in Nyx.\n");
-
-	_create_sep(sw_h2);
-
-	// Create home screen settings list.
-	_create_dropdown_row(sw_h2, SYMBOL_HOME" Home Screen",
-		"Main menu\n"
-		"All Configs\n"
-		"Launch\n"
-		"More Configs",
-		n_cfg.home_screen, _home_screen_action);
-
-	_create_options_hint(sw_h2,
-		"Select what screen to show on Nyx boot.\n"
-		"#FF8000 All Configs:# #C7EA46 Combines More configs into Launch empty slots.#\n"
-		"#FF8000 Launch / More Configs:# #C7EA46 Uses the classic divided view.#");
-
-	_create_sep(sw_h2);
-
-	// Create entries per line button.
-	_create_onoff_row(sw_h2, SYMBOL_GPS" Extended Boot Entries", _entries_columns_action, n_cfg.entries_5_col);
-
-	_create_options_hint(sw_h2,
-		"Sets the boot entries per line to 5. (Default is 4)\n"
-		"#C7EA46 This allows a total of 10 boot entries to be shown in Launch#\n"
-		"#C7EA46 and More Configs sections.#");
-
-	_create_sep(sw_h2);
-
-	_create_onoff_row(sw_h2, SYMBOL_LIST" Launch List", _launch_list_action, n_cfg.launch_list);
-
-	_create_options_hint(sw_h2,
-		"Show boot entries as a list.");
-
-	_create_sep(sw_h2);
-
-	_create_onoff_row(sw_h2, SYMBOL_USB" USB Control", _usb_ctrl_action, n_cfg.usb_ctrl);
-
-	_create_options_hint(sw_h2,
-		"Control the console from a PC over USB.");
-
-	_create_sep(sw_h2);
-
-	_create_onoff_row(sw_h2, SYMBOL_KEYBOARD" Bluetooth", _bluetooth_action, n_cfg.bt_enable);
-
-	_create_options_hint(sw_h2,
-		"Use Joy-Cons wirelessly.\n"
-		"#C7EA46 Attach each Joy-Con once to pair.#");
-
-	// Create Dump Joy-Con BT button.
-	nyx_btn_create(sw_h3, SYMBOL_DOWNLOAD" Dump Joy-Con BT", _joycon_info_dump_action);
-
-	nyx_hint_create(sw_h3,
-		"Allows you to save the Switch and Joy-Con MAC addresses\n"
-		"and the LTKs associated with them. For #C7EA46 Android# and #C7EA46 Linux#.");
-
-	_create_sep(sw_h3);
-
-	// Create Backup/Restore Verification list.
-	_create_dropdown_row(sw_h3, SYMBOL_MODULES_ALT" Data Verification",
-		"Off (Fastest)\n"
-		"Sparse (Fast)\n"
-		"Full (Slow)\n"
-		"Full (Hashes)",
-		n_cfg.verification, _data_verification_action);
-
-	_create_options_hint(sw_h3,
-		"Set the type of data verification done for backup and restore.\n"
-		"Can be canceled without losing the backup/restore.");
-
-	_create_sep(sw_h3);
-
-	// Create clock edit button.
-	nyx_btn_create(sw_h3, SYMBOL_CLOCK" Clock (Offset)", _create_mbox_clock_edit);
-
-	nyx_hint_create(sw_h3,
-		"Change clock offset manually.\n"
-		"#C7EA46 The entered Date and Time will be converted to an offset#\n"
-		"#C7EA46 automatically. This will be also used for FatFS operations.#");
+/// Shows the page of a sidebar category
+static lv_result_t _options_page_action(lv_obj_t *btn)
+{
+	nyx_sidebar_select(btn);
+	for (u32 i = 0; i < OPT_PAGES; i++)
+		lv_obj_set_hidden(opt_pages[i], opt_cats[i] != btn);
 
 	return LV_RESULT_OK;
 }
 
+/// Adds a sidebar category and returns its page
+static lv_obj_t *_create_options_page(lv_obj_t *sidebar, lv_obj_t *pane, u32 idx, const char *symbol, const char *name)
+{
+	lv_obj_t *btn = nyx_sidebar_add(sidebar, symbol, name, _options_page_action);
+
+	lv_obj_t *page = nyx_cont_create(pane);
+	lv_obj_set_width(page, LV_PCT(100));
+	lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(page, LV_DPI / 12, 0);
+
+	opt_cats[idx]  = btn;
+	opt_pages[idx] = page;
+
+	return page;
+}
+
+/// Full width row with a slider on the right
+static lv_obj_t *_create_slider_row(lv_obj_t *parent, const char *name, int32_t min, int32_t max, int32_t value, nyx_action_t action)
+{
+	lv_obj_t *row = nyx_cont_create(parent);
+	lv_obj_set_size(row, LV_PCT(100), LV_DPI / 2);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_left(row, LV_DPI / 4, 0);
+	lv_obj_set_style_pad_right(row, LV_DPI / 4 + 12, 0);
+
+	nyx_label_create(row, name);
+
+	lv_obj_t *slider = lv_slider_create(row);
+	lv_obj_set_width(slider, LV_DPI * 5 / 2 - 24);
+	lv_slider_set_range(slider, min, max);
+	lv_slider_set_value(slider, value, LV_ANIM_OFF);
+	nyx_obj_set_change_action(slider, action);
+
+	return slider;
+}
+
 void create_tab_options(lv_obj_t *parent)
 {
-	_set_options_flex(parent);
+	lv_obj_t *sidebar = nyx_sidebar_create(parent, LV_HOR_RES * 2 / 9);
 
-	// Create containers to keep content inside.
-	lv_obj_t *sw_h2 = nyx_section_create(parent, NULL, (LV_HOR_RES / 9) * 4);
-	lv_obj_t *sw_h3 = nyx_section_create(parent, NULL, (LV_HOR_RES / 9) * 4);
+	lv_obj_t *pane = nyx_cont_create(parent);
+	lv_obj_set_height(pane, LV_PCT(100));
+	lv_obj_set_flex_grow(pane, 1);
+	lv_obj_set_style_pad_right(pane, LV_DPI / 4, 0);
+	lv_obj_set_scrollable(pane, true);
+	lv_obj_set_scroll_dir(pane, LV_DIR_VER);
 
-	// Create Auto Boot button.
-	lv_obj_t *btn = lv_button_create(sw_h2);
-	nyx_create_onoff_button(sw_h2, btn, SYMBOL_GPS" Auto Boot", _autoboot_hide_delay_action, hekate_bg != NULL);
+	lv_obj_t *boot = _create_options_page(sidebar, pane, OPT_BOOT, SYMBOL_POWER, "Boot");
+
+	lv_obj_t *btn = lv_button_create(boot);
+	nyx_create_onoff_button(boot, btn, "Auto Boot", _autoboot_hide_delay_action, true);
 	autoboot_btn = btn;
 
-	_create_options_hint(sw_h2, "Choose which boot entry or payload to automatically boot\nwhen injecting.");
-
-	_create_sep(sw_h2);
-
-	// Create Boot time delay list.
-	_create_dropdown_row(sw_h2, SYMBOL_CLOCK" Boot Time Delay",
+	_create_dropdown_row(boot, "Boot Time Delay",
 		"No bootlogo\n"
 		"1 second\n"
 		"2 seconds\n"
@@ -1393,57 +1537,87 @@ void create_tab_options(lv_obj_t *parent)
 		"5 seconds\n"
 		"6 seconds",
 		h_cfg.bootwait, _autoboot_delay_action);
+	_create_options_hint(boot, "Press #FF8000 VOL-# during the logo to open Enodia.");
 
-	_create_options_hint(sw_h2,
-		"Set how long to show bootlogo when autoboot is enabled.\n"
-		"#C7EA46 You can press# #FF8000 VOL-# #C7EA46 during that time to enter Enodia's menu.#");
+	_create_onoff_row(boot, "Boot Last Entry", _boot_last_action, n_cfg.boot_last);
+	_create_options_hint(boot, "Auto Boot the entry you launched last. Payloads are skipped.");
 
-	_create_sep(sw_h2);
+	_create_onoff_row(boot, "Auto HOS Power Off", auto_hos_poweroff_toggle, h_cfg.autohosoff);
+	_create_options_hint(boot, "Power off on the next injection after a HOS shutdown.");
 
-	// Create Auto NoGC button.
-	_create_onoff_row(sw_h2, SYMBOL_CHIP" Auto NoGC", auto_nogc_toggle, h_cfg.autonogc);
+	lv_obj_t *launch = _create_options_page(sidebar, pane, OPT_LAUNCH, SYMBOL_HOME, "Launch");
 
-	_create_options_hint(sw_h2,
-		"It checks fuses and applies the patch automatically\n"
-		"if higher firmware. It is now a global config and set\n"
-		"at auto by default. (ON: Auto)");
+	_create_dropdown_row(launch, "Home Screen",
+		"Main menu\n"
+		"All Configs\n"
+		"Launch\n"
+		"More Configs",
+		n_cfg.home_screen, _home_screen_action);
+	_create_options_hint(launch, "#FF8000 All Configs# fills empty Launch slots with More Configs.");
 
-	// Create Auto HOS Power Off button.
-	_create_onoff_row(sw_h3, SYMBOL_POWER" Auto HOS Power Off", auto_hos_poweroff_toggle, h_cfg.autohosoff);
+	_create_onoff_row(launch, "Launch List", _launch_list_action, n_cfg.launch_list);
+	_create_options_hint(launch, "Show the entries as a list instead of icons.");
 
-	_create_options_hint(sw_h3,
-		"When Shutdown is used from HOS, the device wakes up after\n"
-		"15s. Enable this to automatically power off on the next\npayload injection.");
+	_create_onoff_row(launch, "5 Entries Per Row", _entries_columns_action, n_cfg.entries_5_col);
 
-	_create_sep(sw_h3);
+	nyx_link_row_create(launch, NULL, "Boot Entries", NULL, create_window_boot_entries);
+	_create_options_hint(launch, "Add, edit, reorder or hide the Launch entries.");
 
-	// Create Backlight slider.
-	lv_obj_t *row = nyx_cont_create(sw_h3);
-	lv_obj_set_width(row, LV_PCT(100));
-	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_left(row, LV_DPI / 4, 0);
-	lv_obj_set_style_pad_right(row, LV_DPI / 4 + 12, 0);
+	lv_obj_t *look = _create_options_page(sidebar, pane, OPT_LOOK, SYMBOL_EDIT, "Appearance");
 
-	nyx_label_create(row, SYMBOL_BRIGHTNESS" Backlight");
+	nyx_link_row_create(look, NULL, "Color Theme", NULL, _create_window_nyx_colors);
+	nyx_link_row_create(look, NULL, "Wallpaper", NULL, _create_window_wallpaper);
 
-	lv_obj_t *slider = lv_slider_create(row);
-	lv_obj_set_width(slider, LV_DPI * 80 / 34);
-	lv_slider_set_range(slider, 30, 220);
-	lv_slider_set_value(slider, h_cfg.backlight, LV_ANIM_OFF);
-	nyx_obj_set_change_action(slider, _slider_brightness_action);
+	_create_dropdown_row(look, "Text Size",
+		"Normal\n"
+		"Large",
+		n_cfg.large_text, _text_size_action);
+	_create_onoff_row(look, "High Contrast", _high_contrast_action, n_cfg.high_contrast);
+	_create_onoff_row(look, "Reduce Motion", _reduce_motion_action, n_cfg.reduce_motion);
+	_create_options_hint(look, "Changing these reloads Nyx.");
 
-	_create_options_hint(sw_h3, "Set backlight brightness.");
+	lv_obj_t *disp = _create_options_page(sidebar, pane, OPT_DISPLAY, SYMBOL_BRIGHTNESS, "Display");
 
-	_create_sep(sw_h3);
+	_create_slider_row(disp, "Backlight", 30, 220, h_cfg.backlight, _slider_brightness_action);
 
-	// Create Update r2p button.
-	_create_onoff_row(sw_h3, SYMBOL_REFRESH" Update Reboot 2 Payload", _update_r2p_action, h_cfg.updater2p);
+	_create_dropdown_row(disp, "TV Resolution",
+		"1080p\n"
+		"720p",
+		n_cfg.tv_mode, _tv_mode_action);
+	_create_options_hint(disp, "720p shows the screen without scaling.");
 
-	_create_options_hint(sw_h3,
-		"If #FF8000 FSS0# is used in the selected boot entry, the reboot 2 payload\n"
-		"binary will be checked and forced to be updated to Enodia.");
+	lv_obj_t *conn = _create_options_page(sidebar, pane, OPT_CONN, SYMBOL_USB, "Connections");
 
-	// Set default loaded states.
+	_create_onoff_row(conn, "USB Control", _usb_ctrl_action, n_cfg.usb_ctrl);
+	_create_options_hint(conn, "Control the console from a PC over USB.");
+
+	_create_onoff_row(conn, "Bluetooth", _bluetooth_action, n_cfg.bt_enable);
+	_create_options_hint(conn, "Use Joy-Cons wirelessly. Attach each one once to pair.");
+
+	nyx_link_row_create(conn, NULL, "Dump Joy-Con BT", NULL, _joycon_info_dump_action);
+	_create_options_hint(conn, "Save the Joy-Con pairing keys for #C7EA46 Android# and #C7EA46 Linux#.");
+
+	lv_obj_t *sys = _create_options_page(sidebar, pane, OPT_SYSTEM, SYMBOL_SETTINGS, "System");
+
+	_create_onoff_row(sys, "Auto NoGC", auto_nogc_toggle, h_cfg.autonogc);
+	_create_options_hint(sys, "Apply the NoGC patch when the fuses are older than the firmware.");
+
+	_create_onoff_row(sys, "Update Reboot 2 Payload", _update_r2p_action, h_cfg.updater2p);
+	_create_options_hint(sys, "Keep the reboot payload on Enodia when an entry uses #FF8000 FSS0#.");
+
+	_create_dropdown_row(sys, "Data Verification",
+		"Off (Fastest)\n"
+		"Sparse (Fast)\n"
+		"Full (Slow)\n"
+		"Full (Hashes)",
+		n_cfg.verification, _data_verification_action);
+	_create_options_hint(sys, "How backups and restores are checked.");
+
+	nyx_link_row_create(sys, NULL, "Date & Time", NULL, _create_mbox_clock_edit);
+
+	_options_page_action(opt_cats[OPT_BOOT]);
+
 	_autoboot_hide_delay_action(btn);
+
+	nyx_task_create(_options_autosave, 1000, NULL);
 }

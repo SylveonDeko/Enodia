@@ -27,6 +27,8 @@
 #include "gui_options.h"
 #include "gui_bt.h"
 #include "gui_dock.h"
+#include "gui_entries.h"
+#include "gui_jctest.h"
 #include <libs/lvgl/lvgl.h>
 #include "../gfx/logos-enodia.h"
 #include "../gfx/logos-gui.h"
@@ -44,6 +46,8 @@
 #define NYX_FOOTER_HEIGHT     64
 #define NYX_WIN_HEIGHT        656
 #define NYX_UFLAG_WIN         0
+#define NYX_UFLAG_FOOTER      1
+#define NYX_UFLAG_NAV_LIST    2
 
 extern volatile boot_cfg_t *b_cfg;
 extern volatile nyx_storage_t *nyx_str;
@@ -172,6 +176,12 @@ static void _fade_done(lv_anim_t *anim)
 
 static void _fade_in(lv_obj_t *obj)
 {
+	if (nyx_reduce_motion)
+	{
+		lv_obj_set_style_opa(obj, LV_OPA_COVER, 0);
+		return;
+	}
+
 	u32 slot = 0;
 	for (; slot < ARRAY_SIZE(fading) - 1; slot++)
 		if (!fading[slot])
@@ -541,7 +551,7 @@ static bool _text_has_any(const char *text, const char * const *words)
 static void _mbox_style_btns(lv_obj_t *footer)
 {
 	static const char * const neutral[] = { "Cancel", "Close", "Do not", "No", NULL };
-	static const char * const danger[]  = { "Power Off", "Format", "Flash", "Wipe", "Delete", "Erase", "Start", "Fix RAW", NULL };
+	static const char * const danger[]  = { "Power Off", "Format", "Flash", "Wipe", "Delete", "Erase", "Start", "Fix RAW", "Discard", NULL };
 
 	lv_obj_t *primary = NULL;
 	u32 choices = 0;
@@ -665,7 +675,7 @@ static void _toast_done(lv_anim_t *a)
 	lv_obj_delete(a->var);
 }
 
-void nyx_toast(const char *text)
+lv_obj_t *nyx_toast(const char *text)
 {
 	lv_obj_t *toast = lv_obj_create(lv_layer_top());
 	lv_obj_set_clickable(toast, false);
@@ -673,7 +683,7 @@ void nyx_toast(const char *text)
 	lv_obj_set_size(toast, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
 	lv_obj_set_style_bg_opa(toast, LV_OPA_COVER, 0);
 	lv_obj_set_style_bg_color(toast, nyx_pal.bg_lighter, 0);
-	lv_obj_set_style_radius(toast, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_radius(toast, nyx_corners ? nyx_radius(16) : LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_pad_hor(toast, LV_DPI / 4, 0);
 	lv_obj_set_style_pad_ver(toast, LV_DPI / 8, 0);
 	lv_obj_set_style_shadow_width(toast, 24, 0);
@@ -682,6 +692,13 @@ void nyx_toast(const char *text)
 	lv_obj_align(toast, LV_ALIGN_BOTTOM_MID, 0, -(LV_VER_RES - NYX_WIN_HEIGHT) - NYX_FOOTER_HEIGHT - LV_DPI / 6);
 
 	nyx_label_create(toast, text);
+
+	if (nyx_reduce_motion)
+	{
+		lv_obj_set_style_opa(toast, LV_OPA_COVER, 0);
+		lv_obj_delete_delayed(toast, 2500);
+		return toast;
+	}
 
 	lv_anim_t a;
 	lv_anim_init(&a);
@@ -693,6 +710,8 @@ void nyx_toast(const char *text)
 	lv_anim_set_exec_cb(&a, _toast_opa);
 	lv_anim_set_completed_cb(&a, _toast_done);
 	lv_anim_start(&a);
+
+	return toast;
 }
 
 static lv_obj_t *_nyx_notify_create(const char *text)
@@ -1021,15 +1040,26 @@ static lv_obj_t *main_tv;
 static u32 scr_base_children;
 
 // L and R step through the tabs while nothing covers them, Home closes the open windows and shows Home
-static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
+/// Switches tabs and tells tab change listeners
+static void _tab_set(u32 idx)
+{
+	if (lv_tabview_get_tab_active(main_tv) == idx)
+		return;
+
+	lv_tabview_set_active(main_tv, idx, LV_ANIM_OFF);
+	lv_obj_send_event(main_tv, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+static void _jc_shortcuts(u32 buttons)
 {
 	static bool l_prev, r_prev, home_prev;
-	bool l_edge = jc_pad->l && !l_prev;
-	bool r_edge = jc_pad->r && !r_prev;
-	bool home_edge = jc_pad->home && !home_prev;
-	l_prev = jc_pad->l;
-	r_prev = jc_pad->r;
-	home_prev = jc_pad->home;
+	jc_gamepad_rpt_t pad = { .buttons = buttons };
+	bool l_edge = pad.l && !l_prev;
+	bool r_edge = pad.r && !r_prev;
+	bool home_edge = pad.home && !home_prev;
+	l_prev = pad.l;
+	r_prev = pad.r;
+	home_prev = pad.home;
 
 	if (!main_tv)
 		return;
@@ -1051,7 +1081,7 @@ static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
 		close_btn = NULL;
 
 		if (lv_obj_get_child_count(scr) <= scr_base_children)
-			lv_tabview_set_active(main_tv, 1, LV_ANIM_OFF);
+			_tab_set(1);
 
 		return;
 	}
@@ -1061,9 +1091,9 @@ static void _jc_shortcuts(jc_gamepad_rpt_t *jc_pad)
 
 	u32 cur = lv_tabview_get_tab_active(main_tv);
 	if (l_edge && cur > 0)
-		lv_tabview_set_active(main_tv, cur - 1, LV_ANIM_OFF);
+		_tab_set(cur - 1);
 	else if (r_edge && cur + 1 < lv_tabview_get_tab_count(main_tv))
-		lv_tabview_set_active(main_tv, cur + 1, LV_ANIM_OFF);
+		_tab_set(cur + 1);
 }
 
 // Close button of the topmost window, none while a message box is up or the button is disabled
@@ -1116,7 +1146,13 @@ static void _nav_collect(lv_obj_t *obj)
 
 	if (_nav_focusable(obj))
 	{
+		bool first = !lv_group_get_obj_count(nav_group);
+		bool scroll = lv_obj_is_scroll_on_focus(obj);
+		if (first)
+			lv_obj_set_scroll_on_focus(obj, false);
 		lv_group_add_obj(nav_group, obj);
+		if (first && scroll)
+			lv_obj_set_scroll_on_focus(obj, true);
 		return;
 	}
 
@@ -1139,12 +1175,55 @@ static lv_obj_t *_nav_context()
 	return main_tv;
 }
 
+/// True when an object is an item of a nav list
+static bool _nav_in_list(lv_obj_t *obj)
+{
+	lv_obj_t *list = lv_obj_get_parent(obj);
+
+	return list && lv_obj_check_type(list, &lv_obj_class) && lv_obj_get_user_flag(list, NYX_UFLAG_NAV_LIST);
+}
+
+/// The checked item of the nav list obj is in when focus comes from outside the list, else obj
+static lv_obj_t *_nav_list_entry(lv_obj_t *from, lv_obj_t *obj)
+{
+	if (!_nav_in_list(obj) || (from && lv_obj_get_parent(from) == lv_obj_get_parent(obj)))
+		return obj;
+
+	lv_obj_t *list = lv_obj_get_parent(obj);
+	for (u32 i = 0; i < lv_obj_get_child_count(list); i++)
+	{
+		lv_obj_t *item = lv_obj_get_child(list, i);
+		if (lv_obj_is_checked(item) && lv_obj_get_group(item) == nav_group)
+			return item;
+	}
+
+	return obj;
+}
+
+void nyx_nav_list_set(lv_obj_t *list)
+{
+	lv_obj_set_user_flag(list, NYX_UFLAG_NAV_LIST, true);
+}
+
+static void _nav_focus_cb(lv_group_t *group)
+{
+	lv_obj_t *obj = lv_group_get_focused(group);
+	if (!obj)
+		return;
+
+	if (_nav_in_list(obj) && !lv_obj_is_checked(obj))
+		lv_obj_send_event(obj, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_scroll_to_view_recursive(obj, nyx_reduce_motion ? LV_ANIM_OFF : LV_ANIM_ON);
+}
+
 // Fills the focus group with what is on top: a message box, the top window or the active tab
 static void _nav_rebuild()
 {
 	lv_obj_t *focused = lv_group_get_focused(nav_group);
 	lv_obj_t *ctx = _nav_context();
 
+	lv_group_set_focus_cb(nav_group, NULL);
 	lv_group_remove_all_objs(nav_group);
 
 	if (ctx != main_tv)
@@ -1152,21 +1231,20 @@ static void _nav_rebuild()
 	else if (main_tv)
 	{
 		_nav_collect(lv_obj_get_child(lv_tabview_get_content(main_tv), lv_tabview_get_tab_active(main_tv)));
-		if (status_bar.mid)
-			_nav_collect(status_bar.mid);
 	}
 
 	if (focused && lv_obj_get_group(focused) == nav_group)
 		lv_group_focus_obj(focused);
 	else if (ctx && lv_obj_check_type(ctx, &lv_msgbox_backdrop_class))
 		lv_group_focus_prev(nav_group);
-}
 
-static void _nav_focus_cb(lv_group_t *group)
-{
-	lv_obj_t *obj = lv_group_get_focused(group);
-	if (obj)
-		lv_obj_scroll_to_view_recursive(obj, LV_ANIM_ON);
+	lv_obj_t *now = lv_group_get_focused(nav_group);
+	if (now && now != focused)
+		lv_group_focus_obj(_nav_list_entry(NULL, now));
+
+	lv_group_set_focus_cb(nav_group, _nav_focus_cb);
+	if (lv_group_get_focused(nav_group) != focused)
+		_nav_focus_cb(nav_group);
 }
 
 static void _nav_stop()
@@ -1180,10 +1258,107 @@ static void _nav_stop()
 		lv_obj_remove_state(obj, LV_STATE_FOCUS_KEY);
 }
 
+/// Nav directions for _nav_spatial
+enum { NAV_UP, NAV_DOWN, NAV_LEFT, NAV_RIGHT };
+
+/// Gap between two ranges, 0 when they overlap
+static s32 _nav_gap(s32 a1, s32 a2, s32 b1, s32 b2)
+{
+	if (b1 > a2)
+		return b1 - a2;
+	if (a1 > b2)
+		return a1 - b2;
+	return 0;
+}
+
+/// True when an object sits in a window footer
+static bool _nav_in_footer(lv_obj_t *obj)
+{
+	for (; obj; obj = lv_obj_get_parent(obj))
+		if (lv_obj_check_type(obj, &lv_obj_class) && lv_obj_get_user_flag(obj, NYX_UFLAG_FOOTER))
+			return true;
+
+	return false;
+}
+
+/// Focuses the nearest object of the nav group in a direction, keeps focus when there is none
+static void _nav_spatial(u32 dir)
+{
+	lv_obj_t *cur = lv_group_get_focused(nav_group);
+	if (!cur)
+	{
+		lv_group_focus_next(nav_group);
+		return;
+	}
+
+	lv_area_t a;
+	lv_obj_get_coords(cur, &a);
+	s32 acx = (a.x1 + a.x2) / 2;
+	s32 acy = (a.y1 + a.y2) / 2;
+
+	bool cur_footer = _nav_in_footer(cur);
+	lv_obj_t *best = NULL;
+	s32 best_score = 0x7FFFFFFF;
+	u32 count = lv_group_get_obj_count(nav_group);
+	for (u32 i = 0; i < count; i++)
+	{
+		lv_obj_t *obj = lv_group_get_obj_by_index(nav_group, i);
+		if (obj == cur || lv_obj_has_state(obj, LV_STATE_DISABLED))
+			continue;
+
+		bool vertical = dir == NAV_UP || dir == NAV_DOWN;
+		if (vertical && _nav_in_list(obj) && lv_obj_get_parent(obj) != lv_obj_get_parent(cur))
+			continue;
+
+		lv_area_t b;
+		lv_obj_get_coords(obj, &b);
+		s32 bcx = (b.x1 + b.x2) / 2;
+		s32 bcy = (b.y1 + b.y2) / 2;
+
+		s32 axis, perp;
+		bool in_beam;
+		if (vertical)
+		{
+			if ((dir == NAV_DOWN && bcy <= a.y2) || (dir == NAV_UP && bcy >= a.y1))
+				continue;
+			axis = _nav_gap(a.y1, a.y2, b.y1, b.y2);
+			perp = _nav_gap(a.x1, a.x2, b.x1, b.x2);
+			in_beam = !perp;
+			if (!perp)
+				perp = LV_ABS(bcx - acx) / 8;
+		}
+		else
+		{
+			if ((dir == NAV_RIGHT && bcx <= a.x2) || (dir == NAV_LEFT && bcx >= a.x1))
+				continue;
+			axis = _nav_gap(a.x1, a.x2, b.x1, b.x2);
+			perp = _nav_gap(a.y1, a.y2, b.y1, b.y2);
+			in_beam = !perp;
+			if (!perp)
+				perp = LV_ABS(bcy - acy) / 8;
+		}
+
+		s32 score = axis + perp * 4 + (in_beam ? 0 : 0x10000);
+		if (!cur_footer && _nav_in_footer(obj))
+			score += 0x1000000;
+		else if (cur_footer && !lv_obj_is_visible(obj))
+			score += 0x1000000;
+		if (score < best_score)
+		{
+			best_score = score;
+			best = obj;
+		}
+	}
+
+	if (best)
+		lv_group_focus_obj(_nav_list_entry(cur, best));
+}
+
 static void _jc_nav_read(lv_indev_t *indev, lv_indev_data_t *data)
 {
 	static u32 last_buttons;
 	static u32 last_key;
+	static u32 repeat_ms;
 
 	jc_gamepad_rpt_t pad = { .buttons = nav_buttons };
 	u32 pressed = nav_buttons & ~last_buttons;
@@ -1223,10 +1398,11 @@ static void _jc_nav_read(lv_indev_t *indev, lv_indev_data_t *data)
 			if (obj)
 			{
 				lv_obj_add_state(obj, LV_STATE_FOCUS_KEY);
-				lv_obj_scroll_to_view_recursive(obj, LV_ANIM_ON);
+				lv_obj_scroll_to_view_recursive(obj, nyx_reduce_motion ? LV_ANIM_OFF : LV_ANIM_ON);
 			}
 
 			last_buttons = ~0u;
+			repeat_ms = get_tmr_ms() + 400;
 			return;
 		}
 	}
@@ -1236,16 +1412,31 @@ static void _jc_nav_read(lv_indev_t *indev, lv_indev_data_t *data)
 		(lv_obj_check_type(obj, &lv_dropdown_class) && lv_dropdown_is_open(obj)));
 	bool horizontal_keys = obj && lv_obj_check_type(obj, &lv_slider_class);
 
+	bool dir_vertical = pad.up || pad.down;
+	if (!pad.a && !(dir_vertical && vertical_keys) && !(!dir_vertical && horizontal_keys))
+	{
+		u32 now = get_tmr_ms();
+		if (pressed)
+			repeat_ms = now + 400;
+		else if ((s32)(now - repeat_ms) >= 0)
+			repeat_ms = now + 120;
+		else
+			return;
+
+		_nav_spatial(pad.up ? NAV_UP : pad.down ? NAV_DOWN : pad.left ? NAV_LEFT : NAV_RIGHT);
+		return;
+	}
+
 	if (pad.a)
 		last_key = LV_KEY_ENTER;
 	else if (pad.up)
-		last_key = vertical_keys ? LV_KEY_UP : LV_KEY_PREV;
+		last_key = LV_KEY_UP;
 	else if (pad.down)
-		last_key = vertical_keys ? LV_KEY_DOWN : LV_KEY_NEXT;
+		last_key = LV_KEY_DOWN;
 	else if (pad.left)
-		last_key = horizontal_keys ? LV_KEY_LEFT : LV_KEY_PREV;
+		last_key = LV_KEY_LEFT;
 	else
-		last_key = horizontal_keys ? LV_KEY_RIGHT : LV_KEY_NEXT;
+		last_key = LV_KEY_RIGHT;
 
 	data->key = last_key;
 	data->state = LV_INDEV_STATE_PRESSED;
@@ -1256,14 +1447,22 @@ static void _jc_virt_mouse_read(lv_indev_t *indev, lv_indev_data_t *data)
 	// Poll Joy-Con.
 	jc_gamepad_rpt_t *jc_pad = joycon_poll();
 
-	if (!jc_pad)
+	if (nyx_pad_test_active)
 	{
-		nav_buttons = usb_hekate_get_pad();
+		nav_buttons = 0;
 		data->state = LV_INDEV_STATE_RELEASED;
 		return;
 	}
 
-	_jc_shortcuts(jc_pad);
+	if (!jc_pad)
+	{
+		nav_buttons = usb_hekate_get_pad();
+		_jc_shortcuts(nav_buttons);
+		data->state = LV_INDEV_STATE_RELEASED;
+		return;
+	}
+
+	_jc_shortcuts(jc_pad->buttons | usb_hekate_get_pad());
 	nav_buttons = jc_pad->buttons | usb_hekate_get_pad();
 
 	// Take a screenshot if Capture button is pressed.
@@ -1687,22 +1886,6 @@ lv_obj_t *nyx_win_from_obj(lv_obj_t *obj)
 	return obj;
 }
 
-static void _win_delete_cb(lv_event_t *e)
-{
-	lv_obj_t *win = lv_event_get_target_obj(e);
-	lv_obj_t *scr = lv_obj_get_parent(win);
-
-	for (u32 i = 0; i < lv_obj_get_child_count(scr); i++)
-	{
-		lv_obj_t *child = lv_obj_get_child(scr, i);
-		if (child != win && _obj_is_win(child))
-			return;
-	}
-
-	if (main_tv && lv_tabview_get_tab_active(main_tv) == 4)
-		lv_obj_set_hidden(status_bar.mid, false);
-}
-
 lv_obj_t *nyx_win_get_header(lv_obj_t *win)
 {
 	return lv_obj_get_child(nyx_win_from_obj(win), 0);
@@ -1770,7 +1953,7 @@ lv_obj_t *nyx_win_add_btn_left(lv_obj_t *win, const char *text, nyx_action_t act
 	return _win_footer_btn(win, text, action, lv_obj_get_index(spacer));
 }
 
-static lv_obj_t *_win_add_toggle_left(lv_obj_t *win, const char *text, nyx_action_t action)
+lv_obj_t *nyx_win_add_toggle_left(lv_obj_t *win, const char *text, nyx_action_t action)
 {
 	lv_obj_t *btn = nyx_win_add_btn_left(win, text, action);
 	lv_obj_set_checkable(btn, true);
@@ -1806,16 +1989,158 @@ void nyx_window_toggle_buttons(lv_obj_t *win, bool disable)
 	}
 }
 
+/// Adds the content and footer of a window after its header
+static void _win_create_body(lv_obj_t *win)
+{
+	lv_obj_t *content = lv_obj_create(win);
+	lv_obj_add_style(content, &nyx_st.win_content, 0);
+	lv_obj_set_width(content, LV_PCT(100));
+	lv_obj_set_flex_grow(content, 1);
+
+	lv_obj_t *footer = lv_obj_create(win);
+	lv_obj_add_style(footer, &nyx_st.win_footer, 0);
+	lv_obj_set_user_flag(footer, NYX_UFLAG_FOOTER, true);
+	lv_obj_set_scrollable(footer, false);
+	lv_obj_set_size(footer, LV_PCT(100), NYX_FOOTER_HEIGHT);
+	lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(footer, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	lv_obj_t *spacer = lv_obj_create(footer);
+	lv_obj_set_size(spacer, 0, 1);
+	lv_obj_set_flex_grow(spacer, 1);
+}
+
+lv_obj_t *nyx_create_panel(lv_obj_t *parent)
+{
+	lv_obj_t *panel = nyx_cont_create(parent);
+	lv_obj_set_user_flag(panel, NYX_UFLAG_WIN, true);
+	lv_obj_set_size(panel, LV_PCT(100), LV_PCT(100));
+	lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+
+	lv_obj_t *header = nyx_cont_create(panel);
+	lv_obj_set_hidden(header, true);
+
+	_win_create_body(panel);
+	lv_obj_set_style_pad_top(nyx_win_get_content(panel), 0, 0);
+
+	return nyx_win_get_content(panel);
+}
+
+lv_obj_t *nyx_sidebar_create(lv_obj_t *parent, int32_t width)
+{
+	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_top(parent, LV_DPI / 6, 0);
+	lv_obj_set_style_pad_bottom(parent, LV_DPI / 6, 0);
+	lv_obj_set_style_pad_column(parent, LV_DPI / 4, 0);
+	lv_obj_set_scrollable(parent, false);
+
+	lv_obj_t *sidebar = nyx_cont_create(parent);
+	lv_obj_set_size(sidebar, width, LV_PCT(100));
+	lv_obj_set_flex_flow(sidebar, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(sidebar, LV_DPI / 20, 0);
+	lv_obj_set_style_pad_left(sidebar, LV_DPI / 4, 0);
+	lv_obj_set_style_pad_right(sidebar, LV_DPI / 5, 0);
+	lv_obj_set_style_border_side(sidebar, LV_BORDER_SIDE_RIGHT, 0);
+	lv_obj_set_style_border_width(sidebar, 1, 0);
+	lv_obj_set_style_border_color(sidebar, nyx_pal.line, 0);
+	nyx_nav_list_set(sidebar);
+
+	return sidebar;
+}
+
+/// Icon in a fixed width slot
+static lv_obj_t *_icon_create(lv_obj_t *parent, const char *symbol)
+{
+	lv_obj_t *icon = nyx_label_create(parent, symbol);
+	lv_obj_set_width(icon, lv_font_get_line_height(nyx_font_text) * 5 / 4);
+	lv_obj_set_style_text_align(icon, LV_TEXT_ALIGN_CENTER, 0);
+
+	return icon;
+}
+
+lv_obj_t *nyx_link_row_create(lv_obj_t *parent, const char *symbol, const char *name, const char *hint, nyx_action_t action)
+{
+	lv_obj_t *btn = lv_button_create(parent);
+	lv_obj_add_style(btn, &nyx_st.flat_btn, 0);
+	lv_obj_add_style(btn, &nyx_st.flat_btn_pr, LV_STATE_PRESSED);
+	lv_obj_set_style_bg_color(btn, lv_color_white(), LV_STATE_PRESSED);
+	lv_obj_set_style_bg_opa(btn, 35, LV_STATE_PRESSED);
+	lv_obj_set_style_pad_hor(btn, LV_DPI / 4, 0);
+	lv_obj_set_style_pad_ver(btn, hint ? LV_DPI / 25 : 0, 0);
+	lv_obj_set_style_pad_column(btn, LV_DPI / 8, 0);
+	lv_obj_set_width(btn, LV_PCT(100));
+	lv_obj_set_height(btn, hint ? LV_SIZE_CONTENT : LV_DPI / 2);
+	lv_obj_set_style_min_height(btn, LV_DPI / 2, 0);
+	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	if (symbol)
+		_icon_create(btn, symbol);
+
+	lv_obj_t *text = nyx_cont_create(btn);
+	lv_obj_set_clickable(text, false);
+	lv_obj_set_flex_grow(text, 1);
+	lv_obj_set_flex_flow(text, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(text, 0, 0);
+
+	lv_obj_t *label = nyx_label_create(text, name);
+	lv_obj_set_width(label, LV_PCT(100));
+	if (hint)
+	{
+		lv_obj_t *sub = nyx_hint_create(text, hint);
+		lv_obj_set_width(sub, LV_PCT(100));
+	}
+
+	nyx_label_create(btn, SYMBOL_RIGHT);
+
+	nyx_obj_set_action(btn, action);
+
+	return btn;
+}
+
+lv_obj_t *nyx_sidebar_add(lv_obj_t *sidebar, const char *symbol, const char *name, nyx_action_t action)
+{
+	lv_obj_t *btn = lv_button_create(sidebar);
+	lv_obj_add_style(btn, &nyx_st.flat_btn, 0);
+	lv_obj_add_style(btn, &nyx_st.flat_btn_pr, LV_STATE_PRESSED);
+	lv_obj_set_style_bg_color(btn, nyx_pal.bg_lighter, LV_STATE_CHECKED);
+	lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_STATE_CHECKED);
+	lv_obj_set_style_text_color(btn, nyx_pal.accent, LV_STATE_CHECKED);
+	lv_obj_set_style_pad_hor(btn, LV_DPI / 5, 0);
+	lv_obj_set_size(btn, LV_PCT(100), LV_DPI / 2);
+	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(btn, LV_DPI / 10, 0);
+
+	_icon_create(btn, symbol);
+
+	lv_obj_t *label = nyx_label_create(btn, name);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_flex_grow(label, 1);
+	lv_obj_set_height(label, lv_font_get_line_height(nyx_font_text));
+
+	nyx_obj_set_action(btn, action);
+
+	return btn;
+}
+
+void nyx_sidebar_select(lv_obj_t *btn)
+{
+	lv_obj_t *sidebar = lv_obj_get_parent(btn);
+	for (u32 i = 0; i < lv_obj_get_child_count(sidebar); i++)
+	{
+		lv_obj_t *item = lv_obj_get_child(sidebar, i);
+		lv_obj_set_checked(item, item == btn);
+	}
+}
+
 static lv_obj_t *_create_window(const char *win_title, int32_t height)
 {
 	lv_obj_t *win = lv_obj_create(lv_screen_active());
 	lv_obj_add_style(win, &nyx_st.win, 0);
 	lv_obj_set_user_flag(win, NYX_UFLAG_WIN, true);
-	lv_obj_add_event_cb(win, _win_delete_cb, LV_EVENT_DELETE, NULL);
 	if (lv_indev_active())
 		lv_indev_wait_release(lv_indev_active());
-	if (status_bar.mid)
-		lv_obj_set_hidden(status_bar.mid, true);
 	lv_obj_set_scrollable(win, false);
 	lv_obj_set_size(win, LV_HOR_RES, height);
 	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_COLUMN);
@@ -1831,21 +2156,7 @@ static lv_obj_t *_create_window(const char *win_title, int32_t height)
 	lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_flex_grow(title, 1);
 
-	lv_obj_t *content = lv_obj_create(win);
-	lv_obj_add_style(content, &nyx_st.win_content, 0);
-	lv_obj_set_width(content, LV_PCT(100));
-	lv_obj_set_flex_grow(content, 1);
-
-	lv_obj_t *footer = lv_obj_create(win);
-	lv_obj_add_style(footer, &nyx_st.win_footer, 0);
-	lv_obj_set_scrollable(footer, false);
-	lv_obj_set_size(footer, LV_PCT(100), NYX_FOOTER_HEIGHT);
-	lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(footer, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-	lv_obj_t *spacer = lv_obj_create(footer);
-	lv_obj_set_size(spacer, 0, 1);
-	lv_obj_set_flex_grow(spacer, 1);
+	_win_create_body(win);
 
 	return win;
 }
@@ -1863,6 +2174,35 @@ lv_obj_t *nyx_create_standard_window(const char *win_title, nyx_action_t close_a
 
 static bool launch_logs_enable = false;
 
+// True when a boot entry launches a payload
+static bool _entry_is_payload(u32 idx, bool more_cfg)
+{
+	bool payload = false;
+	u32 entry_idx = 1;
+
+	LIST_INIT(ini_sections);
+	if (ini_parse(&ini_sections, more_cfg ? "bootloader/ini" : "bootloader/hekate_ipl.ini", more_cfg))
+		return true;
+
+	LIST_FOREACH_ENTRY(ini_sec_t, ini_sec, &ini_sections, link)
+	{
+		if (!strcmp(ini_sec->name, "config") || ini_sec->type != INI_CHOICE)
+			continue;
+
+		if (entry_idx++ != idx)
+			continue;
+
+		LIST_FOREACH_ENTRY(ini_kv_t, kv, &ini_sec->kvs, link)
+			if (!strcmp("payload", kv->key))
+				payload = true;
+		break;
+	}
+
+	ini_free(&ini_sections);
+
+	return payload;
+}
+
 static void _launch_hos(u8 autoboot, u8 autoboot_list)
 {
 	b_cfg->boot_cfg = BOOT_CFG_AUTOBOOT_EN;
@@ -1871,6 +2211,13 @@ static void _launch_hos(u8 autoboot, u8 autoboot_list)
 	b_cfg->autoboot = autoboot;
 	b_cfg->autoboot_list = autoboot_list;
 
+	if (n_cfg.boot_last && autoboot && (h_cfg.autoboot != autoboot || h_cfg.autoboot_list != autoboot_list) &&
+		!sd_mount() && !_entry_is_payload(autoboot, autoboot_list))
+	{
+		h_cfg.autoboot = autoboot;
+		h_cfg.autoboot_list = autoboot_list;
+		create_config_entry();
+	}
 
 	sd_end();
 
@@ -2120,6 +2467,7 @@ static void _create_tab_about(lv_obj_t * parent)
 
 	lv_obj_align(lbl_credits, LV_ALIGN_TOP_LEFT, LV_DPI / 2, LV_DPI / 2);
 	lv_obj_add_style(lbl_credits, &nyx_st.mono, 0);
+	lv_obj_set_style_text_font(lbl_credits, &nyx_font_mono, 0);
 	lv_label_set_text_static(lbl_credits,
 		"#C7EA46 Enodia# (c) 2026,      #C7EA46 SylveonDeko#, based on hekate\n"
 		"\n"
@@ -2151,6 +2499,7 @@ static void _create_tab_about(lv_obj_t * parent)
 
 	lv_obj_t * lbl_octopus = nyx_label_create(parent, NULL);
 	lv_obj_add_style(lbl_octopus, &nyx_st.mono, 0);
+	lv_obj_set_style_text_font(lbl_octopus, &nyx_font_mono, 0);
 	lv_label_set_text_static(lbl_octopus,
 		"\n#00CCFF                          ___#\n"
 		"#00CCFF                       .-'   `'.#\n"
@@ -2185,6 +2534,7 @@ static void _create_tab_about(lv_obj_t * parent)
 	s_printf(version, "Nyx %s%d.%d.%d%c", NYX_VER_RL ? "v" : "", NYX_VER_MJ, NYX_VER_MN, NYX_VER_HF, NYX_VER_RL > 'A' ? NYX_VER_RL : 0);
 	lv_obj_t * lbl_ver = nyx_label_create(parent, version);
 	lv_obj_add_style(lbl_ver, &nyx_st.mono, 0);
+	lv_obj_set_style_text_font(lbl_ver, &nyx_font_mono, 0);
 	lv_obj_align_to(lbl_ver, author_img, LV_ALIGN_OUT_BOTTOM_RIGHT, -LV_DPI / 20, LV_DPI / 4);
 }
 
@@ -2384,50 +2734,51 @@ static lv_obj_t *create_window_launch(const char *win_title)
 static lv_result_t _launch_action(lv_obj_t *btn);
 static lv_result_t logs_onoff_toggle(lv_obj_t *btn);
 
-static u32 _launch_list_add_entries(lv_obj_t *list, const char *ini_path, bool ini_dir, bool more_cfg, u32 entry_idx)
+static u32 _launch_list_add_entries(lv_obj_t *list, bool main_cfg, bool more_cfg)
 {
-	LIST_INIT(ini_sections);
+	nyx_entries_t ents;
+	u32 added = 0;
 
-	if (ini_parse(&ini_sections, (char *)ini_path, ini_dir))
-		return entry_idx;
+	nyx_entries_load(&ents, main_cfg, more_cfg);
 
-	LIST_FOREACH_ENTRY(ini_sec_t, ini_sec, &ini_sections, link)
+	for (u32 i = 0; i < ents.count; i++)
 	{
-		if (!strcmp(ini_sec->name, "config") || (ini_sec->type != INI_CHOICE))
+		nyx_entry_t *ent = &ents.ents[i];
+		if (!ent->shown)
 			continue;
 
 		bool payload = false;
-		LIST_FOREACH_ENTRY(ini_kv_t, kv, &ini_sec->kvs, link)
+		LIST_FOREACH_ENTRY(ini_kv_t, kv, &ent->sec->kvs, link)
 		{
 			if (!strcmp("payload", kv->key))
 				payload = true;
 		}
 
-		bool autoboot = !more_cfg ? (h_cfg.autoboot == entry_idx && !h_cfg.autoboot_list) : (h_cfg.autoboot == entry_idx && h_cfg.autoboot_list);
+		bool autoboot = h_cfg.autoboot == ent->idx && !!h_cfg.autoboot_list == ent->more;
 
-		char *name = malloc(strlen(ini_sec->name) + 16);
-		s_printf(name, "%s%s", ini_sec->name, autoboot ? "   "SYMBOL_OK : "");
+		char *name = malloc(strlen(ent->sec->name) + 16);
+		s_printf(name, "%s%s", ent->sec->name, autoboot ? "   "SYMBOL_OK : "");
 
-		lv_obj_t *btn = nyx_list_add(list, payload ? SYMBOL_DOWNLOAD : SYMBOL_GPS, name, more_cfg ? _launch_more_cfg_action : _launch_action);
-		nyx_obj_set_idx(btn, entry_idx);
+		lv_obj_t *btn = nyx_list_add(list, payload ? SYMBOL_DOWNLOAD : SYMBOL_GPS, name, ent->more ? _launch_more_cfg_action : _launch_action);
+		nyx_obj_set_idx(btn, ent->idx);
 		free(name);
 
 		if (autoboot)
 			lv_obj_set_checked(btn, true);
 
-		entry_idx++;
+		added++;
 	}
 
-	ini_free(&ini_sections);
+	nyx_entries_free(&ents);
 
-	return entry_idx;
+	return added;
 }
 
 static lv_result_t _create_window_home_launch_list(bool more_cfg, bool combined_cfg)
 {
 	lv_obj_t *win = create_window_launch(SYMBOL_GPS" Launch");
 
-	_win_add_toggle_left(win, SYMBOL_LIST" Logs", logs_onoff_toggle);
+	nyx_win_add_toggle_left(win, SYMBOL_LIST" Logs", logs_onoff_toggle);
 	launch_logs_enable = false;
 
 	lv_obj_t *list = nyx_list_create(win);
@@ -2438,10 +2789,7 @@ static lv_result_t _create_window_home_launch_list(bool more_cfg, bool combined_
 	if (sd_mount())
 		goto out;
 
-	if (!more_cfg)
-		entries = _launch_list_add_entries(list, "bootloader/hekate_ipl.ini", false, false, 1);
-	if (more_cfg || combined_cfg)
-		entries += _launch_list_add_entries(list, "bootloader/ini", true, true, 1) - 1;
+	entries = _launch_list_add_entries(list, !more_cfg, more_cfg || combined_cfg);
 
 	sd_unmount();
 
@@ -2511,7 +2859,7 @@ static lv_result_t _create_window_home_launch(lv_obj_t *btn)
 	else
 		win = create_window_launch(SYMBOL_GPS" More Configurations");
 
-	_win_add_toggle_left(win, SYMBOL_LIST" Logs", logs_onoff_toggle);
+	nyx_win_add_toggle_left(win, SYMBOL_LIST" Logs", logs_onoff_toggle);
 	launch_logs_enable = false;
 
 	lv_obj_set_scrollable(win, false);
@@ -2535,7 +2883,7 @@ static lv_result_t _create_window_home_launch(lv_obj_t *btn)
 	// Parse ini boot entries and set buttons/icons.
 	char *tmp_path = malloc(1024);
 	u32 curr_btn_idx = 0; // Active buttons.
-	LIST_INIT(ini_sections);
+	nyx_entries_t ents = { 0 };
 
 	if (sd_mount())
 		goto failed_sd_mount;
@@ -2544,30 +2892,17 @@ static lv_result_t _create_window_home_launch(lv_obj_t *btn)
 	bool icon_sw_custom = !f_stat("bootloader/res/icon_switch_custom.bmp", NULL);
 	bool icon_pl_custom = !f_stat("bootloader/res/icon_payload_custom.bmp", NULL);
 
-	// Choose what to parse.
-	bool ini_parse_success = false;
-	if (!more_cfg)
-		ini_parse_success = !ini_parse(&ini_sections, "bootloader/hekate_ipl.ini", false);
-	else
-		ini_parse_success = !ini_parse(&ini_sections, "bootloader/ini", true);
-
-	if (combined_cfg && !ini_parse_success)
-	{
-ini_parsing:
-		list_init(&ini_sections);
-		ini_parse_success = !ini_parse(&ini_sections, "bootloader/ini", true);
-		more_cfg = true;
-	}
-
-	if (!ini_parse_success)
-		goto ini_parse_failed;
+	nyx_entries_load(&ents, !more_cfg, more_cfg || combined_cfg);
 
 	// Iterate to all boot entries and load icons.
-	u32 entry_idx = 1;
-	LIST_FOREACH_ENTRY(ini_sec_t, ini_sec, &ini_sections, link)
+	for (u32 ent_i = 0; ent_i < ents.count; ent_i++)
 	{
-		if (!strcmp(ini_sec->name, "config") || (ini_sec->type != INI_CHOICE))
+		nyx_entry_t *ent = &ents.ents[ent_i];
+		if (!ent->shown)
 			continue;
+
+		ini_sec_t *ini_sec = ent->sec;
+		u32 entry_idx = ent->idx;
 
 		icon_path = NULL;
 		bool payload = false;
@@ -2664,7 +2999,7 @@ ini_parsing:
 		lv_obj_t *entry = lv_button_create(slot);
 		lv_obj_set_size(entry, 200, 200);
 		lv_obj_set_style_pad_all(entry, 0, 0);
-		lv_obj_set_style_radius(entry, 16, 0);
+		lv_obj_set_style_radius(entry, nyx_radius(16), 0);
 		lv_obj_set_style_clip_corner(entry, true, 0);
 		lv_obj_set_style_bg_color(entry, nyx_pal.bar, 0);
 		lv_obj_set_style_bg_opa(entry, img_noborder ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
@@ -2677,7 +3012,7 @@ ini_parsing:
 
 		lv_obj_t *img = lv_image_create(entry);
 		lv_image_set_src(img, bmp);
-		lv_obj_set_style_radius(img, 12, 0);
+		lv_obj_set_style_radius(img, nyx_radius(12), 0);
 		lv_obj_set_style_clip_corner(img, true, 0);
 		lv_obj_center(img);
 		if (img_colorize)
@@ -2686,7 +3021,7 @@ ini_parsing:
 			lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
 		}
 
-		bool autoboot = !more_cfg ? (h_cfg.autoboot == entry_idx && !h_cfg.autoboot_list) : (h_cfg.autoboot == entry_idx && h_cfg.autoboot_list);
+		bool autoboot = h_cfg.autoboot == entry_idx && !!h_cfg.autoboot_list == ent->more;
 		if (autoboot)
 		{
 			lv_obj_t *badge = lv_obj_create(entry);
@@ -2704,16 +3039,15 @@ ini_parsing:
 		}
 
 		nyx_obj_set_idx(entry, entry_idx);
-		nyx_obj_set_action(entry, !more_cfg ? _launch_action : _launch_more_cfg_action);
+		nyx_obj_set_action(entry, ent->more ? _launch_more_cfg_action : _launch_action);
 
 		lv_obj_t *entry_label = lv_label_create(slot);
 		lv_obj_add_style(entry_label, &nyx_st.hint_white, 0);
 		lv_obj_set_style_text_align(entry_label, LV_TEXT_ALIGN_CENTER, 0);
 		lv_label_set_long_mode(entry_label, LV_LABEL_LONG_MODE_DOTS);
-		lv_obj_set_size(entry_label, LV_PCT(100), lv_font_get_line_height(&nyx_font_20));
+		lv_obj_set_size(entry_label, LV_PCT(100), lv_font_get_line_height(nyx_font_text));
 		lv_label_set_text(entry_label, ini_sec->name);
 
-		entry_idx++;
 		curr_btn_idx++;
 
 		// Check if we exceed max buttons.
@@ -2721,12 +3055,7 @@ ini_parsing:
 			break;
 	}
 
-	ini_free(&ini_sections);
-
-ini_parse_failed:
-	// Reiterate the loop with more cfgs if combined.
-	if (combined_cfg && (curr_btn_idx < max_entries) && !more_cfg)
-		goto ini_parsing;
+	nyx_entries_free(&ents);
 
 failed_sd_mount:
 	sd_unmount();
@@ -2765,7 +3094,7 @@ static lv_obj_t *_create_home_tile(lv_obj_t *parent, const char *symbol, const c
 
 	lv_obj_t *btn = lv_button_create(parent);
 	lv_obj_set_size(btn, 256, 256);
-	lv_obj_set_style_radius(btn, 24, 0);
+	lv_obj_set_style_radius(btn, nyx_radius(24), 0);
 	if (hekate_bg)
 	{
 		lv_obj_add_style(btn, &nyx_st.transp_btn, 0);
@@ -2800,41 +3129,37 @@ static void _create_tab_home(lv_obj_t *parent)
 	lv_obj_add_style(label_brand, &nyx_st.title, 0);
 	s_printf(btn_colored_text, "%s%s", text_color, " Enodia#");
 	lv_label_set_text(label_brand, btn_colored_text);
-	lv_obj_set_pos(label_brand, 50, 40);
+	lv_obj_set_pos(label_brand, 50, 60);
 
 	// Set tagline label.
 	lv_obj_t *label_tagline = lv_label_create(parent);
 	lv_obj_add_style(label_tagline, &nyx_st.hint, 0);
 	lv_label_set_text_static(label_tagline, "THE ALL IN ONE BOOTLOADER FOR ALL YOUR NEEDS");
-	lv_obj_set_pos(label_tagline, 50, 82);
+	lv_obj_set_pos(label_tagline, 50, 102);
 
 	// Launch button.
 	lv_obj_t *btn = _create_home_tile(parent, SYMBOL_DOT, "Launch", _create_window_home_launch, 0);
-	lv_obj_set_pos(btn, 50, 160);
+	lv_obj_set_pos(btn, 50, 180);
 	btn = _create_home_tile(parent, SYMBOL_CLOCK, "More Configs", _create_window_home_launch, 1);
-	lv_obj_set_pos(btn, 341, 160);
+	lv_obj_set_pos(btn, 341, 180);
 	lv_obj_t *btn_payloads = _create_home_tile(parent, SYMBOL_OK, "Payloads", _create_mbox_payloads, 0);
-	lv_obj_set_pos(btn_payloads, 632, 160);
+	lv_obj_set_pos(btn_payloads, 632, 180);
 
 	lv_obj_t *line_sep = nyx_line_create(parent, 1, LV_DPI * 3);
 	lv_obj_align_to(line_sep, btn_payloads, LV_ALIGN_OUT_RIGHT_MID, 35, 0);
 
 	// emuMMC manage button.
 	btn = _create_home_tile(parent, SYMBOL_LIST, "emuMMC", create_win_emummc_tools, 0);
-	lv_obj_set_pos(btn, 959, 160);
+	lv_obj_set_pos(btn, 959, 180);
 
 	lv_obj_t *bar = nyx_cont_create(parent);
 	lv_obj_set_size(bar, LV_PCT(100), LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
-	lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_hor(bar, 50, 0);
+	lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_left(bar, 50, 0);
+	lv_obj_set_style_pad_right(bar, 65, 0);
 	lv_obj_set_style_pad_column(bar, LV_DPI / 6, 0);
-	lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -LV_DPI / 8);
-
-	lv_obj_t *btn_nyx_options = nyx_btn_create(bar, SYMBOL_SETTINGS"  Nyx Settings", create_win_nyx_options);
-	nyx_btn_bg_transp(btn_nyx_options);
-
-	lv_obj_set_flex_grow(lv_obj_create(bar), 1);
+	lv_obj_set_pos(bar, 0, 180 + 256 + LV_DPI / 3);
 
 	lv_obj_t *btn_reload = nyx_btn_create(bar, SYMBOL_REFRESH"  Reload", _create_mbox_reload);
 	nyx_btn_bg_transp(btn_reload);
@@ -2845,28 +3170,6 @@ static void _create_tab_home(lv_obj_t *parent)
 	lv_obj_set_style_margin_left(btn_power_off, LV_DPI / 3, 0);
 	lv_obj_set_style_text_color(btn_power_off, COLOR_DANGER_TEXT, 0);
 	nyx_btn_bg_transp(btn_power_off);
-}
-
-lv_result_t nyx_save_options_action(lv_obj_t *btn)
-{
-	static const char * mbox_btn_map[] = {"\251", "\222OK!", "\251", ""};
-
-	int res = 0;
-
-	if (!sd_mount())
-		res = create_config_entry();
-
-	if (!res)
-		nyx_toast(SYMBOL_OK" Enodia configuration saved");
-	else
-		nyx_mbox_create("#FF8000 Enodia Configuration#\n\n#FFDD00 Failed to save the configuration#\n#FFDD00 to sd card!#",
-			mbox_btn_map, NULL, LV_DPI * 6);
-
-	nyx_options_clear_ini_changes_made();
-
-	sd_unmount();
-
-	return LV_RESULT_OK;
 }
 
 static void _create_status_bar()
@@ -2907,54 +3210,6 @@ static void _create_status_bar()
 	lv_obj_add_style(status_bar.battery_more, &nyx_st.hint_white, 0);
 
 	status_bar.battery = nyx_label_create(right, "00.0% "SYMBOL_BATTERY_1);
-
-	// Middle button.
-	lv_obj_t *btn_mid = lv_button_create(status_bar_bg);
-	lv_obj_t *lbl_mid = lv_label_create(btn_mid);
-	lv_label_set_text_static(lbl_mid, SYMBOL_SAVE"  Save Options");
-	lv_obj_center(lbl_mid);
-	lv_obj_set_size(btn_mid, LV_DPI * 17 / 8, LV_DPI / 2);
-	lv_obj_align(btn_mid, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_hidden(btn_mid, true);
-	nyx_obj_set_action(btn_mid, nyx_save_options_action);
-	status_bar.mid = btn_mid;
-}
-
-static lv_result_t _create_mbox_save_changes_action(lv_obj_t *mbox, u32 btn_idx)
-{
-	nyx_mbox_close(mbox);
-
-	if (!btn_idx)
-		nyx_save_options_action(NULL);
-
-	return LV_RESULT_INVALID;
-}
-
-void nyx_check_ini_changes()
-{
-	if (nyx_options_get_ini_changes_made())
-	{
-		static const char * mbox_btn_map[] = { "\222Save", "\222Cancel", "" };
-		nyx_mbox_create(
-			"#FF8000 Main configuration#\n\n"
-			"You changed the configuration!\n\n"
-			"Do you want to save it?",
-			mbox_btn_map, _create_mbox_save_changes_action, LV_HOR_RES / 9 * 5);
-
-		nyx_options_clear_ini_changes_made();
-	}
-}
-
-static void _tab_load_action(lv_event_t *e)
-{
-	lv_obj_t *tv = lv_event_get_current_target_obj(e);
-
-	if (lv_tabview_get_tab_active(tv) == 4) // Options.
-		lv_obj_set_hidden(status_bar.mid, false);
-	else
-		lv_obj_set_hidden(status_bar.mid, true);
-
-	nyx_check_ini_changes();
 }
 
 static void _nyx_set_default_styles()
@@ -3015,13 +3270,13 @@ static void _nyx_main_menu()
 			 (nyx_str->info_ex.rsvd_flags & RSVD_FLAG_DRAM_8GB) ? '*' : 0);
 	lv_obj_t *tab_about = lv_tabview_add_tab(tv, version);
 
-	lv_obj_t *tab_home = lv_tabview_add_tab(tv, SYMBOL_HOME" Home");
+	lv_obj_t *tab_home = lv_tabview_add_tab(tv, SYMBOL_HOME"  Home");
 
-	lv_obj_t *tab_tools = lv_tabview_add_tab(tv, SYMBOL_TOOLS" Tools");
+	lv_obj_t *tab_tools = lv_tabview_add_tab(tv, SYMBOL_TOOLS"  Tools");
 
-	lv_obj_t *tab_info = lv_tabview_add_tab(tv, SYMBOL_INFO" Console Info");
+	lv_obj_t *tab_info = lv_tabview_add_tab(tv, SYMBOL_INFO"  Console Info");
 
-	lv_obj_t *tab_options = lv_tabview_add_tab(tv, SYMBOL_SETTINGS" Options");
+	lv_obj_t *tab_options = lv_tabview_add_tab(tv, SYMBOL_SETTINGS"  Options");
 
 	_create_tab_about(tab_about);
 	_create_tab_home(tab_home);
@@ -3055,7 +3310,6 @@ static void _nyx_main_menu()
 	lv_obj_set_style_bg_color(line, lv_color_hex(0xDDDDDD), 0);
 	lv_obj_set_pos(line, LV_DPI * 3 / 10, NYX_WIN_HEIGHT);
 
-	lv_obj_add_event_cb(tv, _tab_load_action, LV_EVENT_VALUE_CHANGED, NULL);
 
 	main_tv = tv;
 	scr_base_children = lv_obj_get_child_count(scr);
@@ -3131,13 +3385,13 @@ void nyx_load_and_run()
 	tmp451_init();
 
 	// Set hekate theme based on chosen hue.
-	lv_display_set_theme(nyx_disp, nyx_theme_init(nyx_disp, n_cfg.theme_bg, n_cfg.theme_color));
+	lv_display_set_theme(nyx_disp, nyx_theme_init(nyx_disp, n_cfg.theme_bg, n_cfg.theme_color, &(nyx_theme_opts_t){ n_cfg.corners, n_cfg.large_text, n_cfg.high_contrast, n_cfg.reduce_motion }));
 
 	lv_obj_t *layers[] = { lv_layer_top(), lv_layer_sys() };
 	for (u32 i = 0; i < ARRAY_SIZE(layers); i++)
 	{
 		lv_obj_set_style_text_color(layers[i], nyx_pal.text, 0);
-		lv_obj_set_style_text_font(layers[i], &nyx_font_20, 0);
+		lv_obj_set_style_text_font(layers[i], nyx_font_text, 0);
 	}
 
 	// Create main menu

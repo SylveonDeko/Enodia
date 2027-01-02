@@ -22,6 +22,8 @@
 #define DP_WIDTH  1280
 #define DP_HEIGHT 720
 
+enum { DP_MODE_1080P = 0, DP_MODE_720P, DP_MODE_MAX };
+
 // External DisplayPort output on SOR1, driven by display controller B
 // The AUX channel stays up between links
 int  dp_aux_start();
@@ -32,5 +34,7 @@ void dp_stop();
 void dp_end();
 bool dp_is_enabled();
 bool dp_link_ok();
+// Output mode for the next dp_init
+void dp_set_mode(u32 idx);
 
 #endif

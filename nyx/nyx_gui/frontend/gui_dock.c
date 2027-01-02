@@ -99,6 +99,7 @@ static void _dock_poll(void *param)
 		return;
 	dp_tries++;
 
+	dp_set_mode(n_cfg.tv_mode);
 	if (dp_init(bm92t36_dock_lanes(), (void *)NYX_FB2_ADDRESS))
 		dp_next = now + 1000;
 	else
@@ -111,4 +112,12 @@ void nyx_dock_init()
 		return;
 
 	nyx_task_create(_dock_poll, 10, NULL);
+}
+
+void nyx_dock_restart()
+{
+	if (dp_is_enabled())
+		dp_stop();
+	dp_tries = 0;
+	dp_next = get_tmr_ms();
 }

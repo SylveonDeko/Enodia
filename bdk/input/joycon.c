@@ -68,6 +68,7 @@
 #define JC_HID_INPUT_RPT         0x30
 #define JC_HID_SUBMCD_RPT        0x21
 
+#define JC_HID_SUBCMD_DEV_INFO   0x02
 #define JC_HID_SUBCMD_HCI_STATE  0x06
 #define  HCI_STATE_SLEEP         0x00
 #define  HCI_STATE_RECONNECT     0x01
@@ -1300,6 +1301,37 @@ static int _jc_spi_read(jc_dev_t *jc, u32 addr, u8 *out, u8 size)
 	return 1;
 }
 
+static void _jc_stick_cal_decode(const u8 *b, u16 *x, u16 *y)
+{
+	*x = ((b[1] << 8) & 0xF00) | b[0];
+	*y = (b[2] << 4) | (b[1] >> 4);
+}
+
+/// Stores stick center and ranges from a 9 byte calibration block.
+static void _jc_stick_cal_parse(jc_info_t *info, const u8 *b, bool left)
+{
+	u16 ax, ay, cx, cy, mx, my;
+	if (left)
+	{
+		_jc_stick_cal_decode(b,     &ax, &ay);
+		_jc_stick_cal_decode(b + 3, &cx, &cy);
+		_jc_stick_cal_decode(b + 6, &mx, &my);
+	}
+	else
+	{
+		_jc_stick_cal_decode(b,     &cx, &cy);
+		_jc_stick_cal_decode(b + 3, &mx, &my);
+		_jc_stick_cal_decode(b + 6, &ax, &ay);
+	}
+
+	info->stick_cx    = cx;
+	info->stick_cy    = cy;
+	info->stick_x_min = mx;
+	info->stick_x_max = ax;
+	info->stick_y_min = my;
+	info->stick_y_max = ay;
+}
+
 static void _jc_get_dev_info(jc_dev_t *jc, jc_info_t *info, u8 batt, bool left)
 {
 	u8 buf[0x20];
@@ -1329,9 +1361,33 @@ static void _jc_get_dev_info(jc_dev_t *jc, jc_info_t *info, u8 batt, bool left)
 	}
 
 	if (!_jc_spi_read(jc, left ? 0x603D : 0x6046, buf, 9))
+	{
 		info->factory_cal = buf[0] != 0xFF || buf[1] != 0xFF;
-	if (!_jc_spi_read(jc, left ? 0x8010 : 0x801B, buf, 2))
+		if (info->factory_cal)
+			_jc_stick_cal_parse(info, buf, left);
+	}
+	if (!_jc_spi_read(jc, left ? 0x8010 : 0x801B, buf, 11))
+	{
 		info->user_cal = buf[0] == 0xB2 && buf[1] == 0xA1;
+		if (info->user_cal)
+			_jc_stick_cal_parse(info, buf + 2, left);
+	}
+
+	for (u32 retries = 0; retries < 10; retries++)
+	{
+		_jc_send_hid_cmd(jc, JC_HID_SUBCMD_DEV_INFO, NULL, 0);
+		msleep(15);
+		memset(jc->buf, 0, 0x100);
+		_jc_rcv_pkt(jc);
+
+		jc_hid_in_rpt_t *rpt = (jc_hid_in_rpt_t *)&jc->buf[SPI_READ_OFFSET - sizeof(jc_hid_in_spi_read_t) - offsetof(jc_hid_in_rpt_t, subcmd_data)];
+		if (rpt->subcmd == JC_HID_SUBCMD_DEV_INFO)
+		{
+			info->fw_major = rpt->subcmd_data[0];
+			info->fw_minor = rpt->subcmd_data[1];
+			break;
+		}
+	}
 
 	for (u32 retries = 0; retries < 10; retries++)
 	{

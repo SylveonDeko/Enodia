@@ -803,6 +803,31 @@ static ini_sec_t *_get_ini_sec_from_id(ini_sec_t *ini_sec, char **bootlogoCustom
 	return cfg_sec;
 }
 
+#define BOOT_ONCE_PATH "bootloader/enodia/bootonce"
+
+/// Applies and removes the entry chosen with Boot Once in Nyx.
+static void _boot_once_apply()
+{
+	u32 size;
+	char *data = sd_file_read(BOOT_ONCE_PATH, &size);
+	if (!data)
+		return;
+
+	f_unlink(BOOT_ONCE_PATH);
+
+	char buf[16] = { 0 };
+	memcpy(buf, data, MIN(size, sizeof(buf) - 1));
+	free(data);
+
+	u32 idx = atoi(buf);
+	char *list = strchr(buf, ' ');
+	if (!idx)
+		return;
+
+	h_cfg.autoboot      = idx;
+	h_cfg.autoboot_list = list && atoi(list + 1);
+}
+
 static void _bootloader_corruption_protect()
 {
 	FILINFO fno;
@@ -908,6 +933,8 @@ static void _auto_launch()
 					h_cfg.autoboot      = b_cfg.autoboot;
 					h_cfg.autoboot_list = b_cfg.autoboot_list;
 				}
+				else
+					_boot_once_apply();
 
 				// Apply bootloader protection against corruption.
 				_bootloader_corruption_protect();

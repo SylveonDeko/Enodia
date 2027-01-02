@@ -19,10 +19,7 @@
 
 #include <libs/lvgl/lvgl.h>
 
-void nyx_options_clear_ini_changes_made();
-bool nyx_options_get_ini_changes_made();
 void first_time_clock_edit(void *param);
-lv_result_t create_win_nyx_options(lv_obj_t *parrent_btn);
 void create_tab_options(lv_obj_t *parent);
 
 #endif

@@ -23,6 +23,7 @@
 #include <storage/emmc.h>
 #include <storage/sd.h>
 #include <utils/ini.h>
+#include <libs/fatfs/ff.h>
 #include <utils/sprintf.h>
 #include <power/bq24193.h>
 #include <power/bm92t36.h>
@@ -204,4 +205,94 @@ const char *usb_hekate_typec_text()
 			s_printf(typec_text + strlen(typec_text), "\n");
 	}
 	return typec_text;
+}
+
+static u32  host_time;
+static bool host_time_set;
+
+void usb_hekate_set_time(u32 epoch)
+{
+	host_time = epoch;
+	host_time_set = true;
+}
+
+bool usb_hekate_take_time(u32 *epoch)
+{
+	if (!host_time_set)
+		return false;
+
+	*epoch = host_time;
+	host_time_set = false;
+
+	return true;
+}
+
+static FIL  host_file;
+static bool host_file_open;
+
+int usb_hekate_file_open(const char *path, bool write, u32 size)
+{
+	usb_hekate_file_close();
+
+	if (sd_mount())
+		return 1;
+
+	if (f_open(&host_file, path, write ? (FA_CREATE_ALWAYS | FA_WRITE) : FA_READ))
+		return 1;
+
+	if (write && size)
+		f_expand(&host_file, size, 1);
+
+	host_file_open = true;
+
+	return 0;
+}
+
+int usb_hekate_file_write(const void *buf, u32 len)
+{
+	UINT done = 0;
+
+	if (!host_file_open || f_write(&host_file, buf, len, &done) || done != len)
+		return 1;
+
+	return 0;
+}
+
+int usb_hekate_file_read(void *buf, u32 len, u32 *got)
+{
+	UINT done = 0;
+
+	*got = 0;
+	if (!host_file_open || f_read(&host_file, buf, len, &done))
+		return 1;
+
+	*got = done;
+
+	return 0;
+}
+
+u64 usb_hekate_file_size()
+{
+	return host_file_open ? f_size(&host_file) : 0;
+}
+
+void usb_hekate_file_close()
+{
+	if (!host_file_open)
+		return;
+
+	if (host_file.flag & FA_WRITE)
+		f_truncate(&host_file);
+	f_close(&host_file);
+	host_file_open = false;
+}
+
+int usb_hekate_mkdir(const char *path)
+{
+	if (sd_mount())
+		return 1;
+
+	int res = f_mkdir(path);
+
+	return res != FR_OK && res != FR_EXIST;
 }

@@ -2419,7 +2419,7 @@ static void _create_mbox_check_files_total_size()
 	lv_obj_set_size(layout, bar_width, LV_DPI / 3);
 	lv_obj_set_flex_flow(layout, LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_gap(layout, 0, 0);
-	lv_obj_set_style_radius(layout, 6, 0);
+	lv_obj_set_style_radius(layout, nyx_radius(6), 0);
 	lv_obj_set_style_clip_corner(layout, true, 0);
 
 	lv_obj_set_width(_create_part_segment(layout, 0x96FF00), bar_hos_size);
@@ -2900,7 +2900,7 @@ lv_result_t create_window_partition_manager(bool emmc)
 	lv_obj_set_size(layout, LV_PCT(100), LV_DPI / 2);
 	lv_obj_set_flex_flow(layout, LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_gap(layout, 0, 0);
-	lv_obj_set_style_radius(layout, 8, 0);
+	lv_obj_set_style_radius(layout, nyx_radius(8), 0);
 	lv_obj_set_style_clip_corner(layout, true, 0);
 
 	part_info.bar_hos = _create_part_segment(layout, 0x96FF00);

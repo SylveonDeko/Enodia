@@ -49,7 +49,6 @@ typedef struct _emmc_tool_gui_t
 typedef struct _gui_status_bar_ctx
 {
 	lv_obj_t *bar_bg;
-	lv_obj_t *mid;
 	lv_obj_t *time_temp;
 	lv_obj_t *battery;
 	lv_obj_t *battery_more;
@@ -94,7 +93,7 @@ void nyx_mbox_close(lv_obj_t *mbox);
 lv_result_t nyx_mbox_close_action(lv_obj_t *mbox, u32 btn_idx);
 void nyx_mbox_auto_close(lv_obj_t *mbox, u32 delay_ms);
 // Short notice above the bottom bar that fades out by itself
-void nyx_toast(const char *text);
+lv_obj_t *nyx_toast(const char *text);
 // Text recolor hook
 lv_color_t nyx_recolor_remap(lv_color_t color);
 // On screen cancel for long operations
@@ -117,6 +116,7 @@ lv_obj_t *nyx_win_get_footer(lv_obj_t *win);
 // Footer buttons sit at the bottom right next to Close, the left variant starts from the other edge
 lv_obj_t *nyx_win_add_btn(lv_obj_t *win, const char *text, nyx_action_t action);
 lv_obj_t *nyx_win_add_btn_left(lv_obj_t *win, const char *text, nyx_action_t action);
+lv_obj_t *nyx_win_add_toggle_left(lv_obj_t *win, const char *text, nyx_action_t action);
 void nyx_win_close(lv_obj_t *obj);
 lv_result_t nyx_win_close_action(lv_obj_t *btn);
 void nyx_window_toggle_buttons(lv_obj_t *win, bool disable);
@@ -133,6 +133,18 @@ lv_obj_t *nyx_hint_create(lv_obj_t *parent, const char *text);
 lv_obj_t *nyx_section_create(lv_obj_t *parent, const char *title, int32_t width);
 lv_obj_t *nyx_cont_create(lv_obj_t *parent);
 lv_obj_t *nyx_line_create(lv_obj_t *parent, int32_t width, int32_t height);
+// Makes the d-pad enter a list on its checked item and click items as they get focus
+void nyx_nav_list_set(lv_obj_t *list);
+// Window body inside a parent, without a title or close button. Returns its content
+lv_obj_t *nyx_create_panel(lv_obj_t *parent);
+// Lays out a tab as a category sidebar and a pane next to it. Returns the sidebar
+lv_obj_t *nyx_sidebar_create(lv_obj_t *parent, int32_t width);
+// Category button of a sidebar
+lv_obj_t *nyx_sidebar_add(lv_obj_t *sidebar, const char *symbol, const char *name, nyx_action_t action);
+// Full width row that opens something, with an optional symbol, a hint under the name and an arrow
+lv_obj_t *nyx_link_row_create(lv_obj_t *parent, const char *symbol, const char *name, const char *hint, nyx_action_t action);
+// Marks a category as the one shown
+void nyx_sidebar_select(lv_obj_t *btn);
 lv_obj_t *nyx_list_create(lv_obj_t *parent);
 void nyx_bar_set_colors(lv_obj_t *bar, lv_color_t bg, lv_color_t ind);
 lv_obj_t *nyx_list_add(lv_obj_t *list, const char *symbol, const char *text, nyx_action_t action);
@@ -148,7 +160,6 @@ void nyx_load_and_run();
 void nyx_launch_hos(u8 idx, u8 more_cfg);
 //! Reboot to hekate, or OFW with fuses bypassed.
 void nyx_reboot(bool ofw);
-lv_result_t nyx_save_options_action(lv_obj_t *btn);
 void nyx_chainload(void *entry);
 // Status bar text for USB control: 0 hidden, 1 enabled, 2 connected to a host
 void nyx_status_bar_usb(u32 state);

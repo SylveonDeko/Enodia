@@ -726,3 +726,101 @@ int hos_dump_cal0()
 
 	return 0;
 }
+
+static const u8 aes_kek_generation_source[SE_KEY_128_SIZE] =
+	{ 0x4D, 0x87, 0x09, 0x86, 0xC4, 0x5D, 0x20, 0x72, 0x2F, 0xBA, 0x10, 0x53, 0xDA, 0x92, 0xE8, 0xA9 };
+static const u8 aes_key_generation_source[SE_KEY_128_SIZE] =
+	{ 0x89, 0x61, 0x5E, 0xE0, 0x5C, 0x31, 0xB6, 0x80, 0x5F, 0xE5, 0x8F, 0x3D, 0xA2, 0x4F, 0x7A, 0xA8 };
+static const u8 key_area_key_sources[3][SE_KEY_128_SIZE] = {
+	{ 0x7F, 0x59, 0x97, 0x1E, 0x62, 0x9F, 0x36, 0xA1, 0x30, 0x98, 0x06, 0x6F, 0x21, 0x44, 0xC3, 0x0D }, // Application.
+	{ 0x32, 0x7D, 0x36, 0x08, 0x5A, 0xD1, 0x75, 0x8D, 0xAB, 0x4E, 0x6F, 0xBA, 0xA5, 0x55, 0xD8, 0x82 }, // Ocean.
+	{ 0x87, 0x45, 0xF1, 0xBB, 0xA6, 0xBE, 0x79, 0x64, 0x7D, 0x04, 0x8B, 0xA6, 0x7B, 0x5F, 0xDA, 0x4A }, // System.
+};
+static const u8 header_kek_source[SE_KEY_128_SIZE] =
+	{ 0x1F, 0x12, 0x91, 0x3A, 0x4A, 0xCB, 0xF0, 0x0D, 0x4C, 0xDE, 0x3A, 0xF6, 0xD5, 0x23, 0x88, 0x2A };
+static const u8 header_key_source[SE_KEY_128_SIZE * 2] = {
+	0x5A, 0x3E, 0xD8, 0x4F, 0xDE, 0xC0, 0xD8, 0x26, 0x31, 0xF7, 0xE2, 0x5D, 0x19, 0x7B, 0xF5, 0xD0,
+	0x1C, 0x9B, 0x7B, 0xFA, 0xF6, 0x28, 0x18, 0x3D, 0x71, 0xF6, 0x4D, 0x73, 0xF1, 0x50, 0xB9, 0xD2
+};
+
+static u32 nca_mkey_top;
+static u8  nca_mkeys[HOS_MKEY_VER_MAX + 1][SE_KEY_128_SIZE];
+
+static bool _nca_mkeys_find()
+{
+	u8 tmp[SE_KEY_128_SIZE];
+
+	for (s32 top = HOS_MKEY_VER_MAX; top >= 0; top--)
+	{
+		se_aes_crypt_ecb(7, DECRYPT, tmp, mkey_vectors[top], SE_KEY_128_SIZE);
+		for (s32 i = top - 1; i >= 0; i--)
+		{
+			memcpy(nca_mkeys[i], tmp, SE_KEY_128_SIZE);
+			se_aes_key_set(6, tmp, SE_KEY_128_SIZE);
+			se_aes_crypt_ecb(6, DECRYPT, tmp, mkey_vectors[i], SE_KEY_128_SIZE);
+		}
+
+		bool zero = true;
+		for (u32 i = 0; i < SE_KEY_128_SIZE; i++)
+			zero &= !tmp[i];
+
+		if (zero)
+		{
+			nca_mkey_top = top;
+			se_aes_key_clear(6);
+			return true;
+		}
+	}
+
+	se_aes_key_clear(6);
+
+	return false;
+}
+
+static void _nca_kek(u32 ks, u32 mkey, const u8 *source)
+{
+	if (mkey == nca_mkey_top)
+		se_aes_unwrap_key(ks, 7, aes_kek_generation_source);
+	else
+	{
+		se_aes_key_set(ks, nca_mkeys[mkey], SE_KEY_128_SIZE);
+		se_aes_unwrap_key(ks, ks, aes_kek_generation_source);
+	}
+	se_aes_unwrap_key(ks, ks, source);
+	se_aes_unwrap_key(ks, ks, aes_key_generation_source);
+}
+
+int hos_nca_header_keygen()
+{
+	if (!_nca_mkeys_find())
+		return 1;
+
+	u8 key[SE_KEY_128_SIZE * 2];
+	_nca_kek(6, 0, header_kek_source);
+	se_aes_crypt_ecb(6, DECRYPT, key, header_key_source, sizeof(key));
+
+	se_aes_key_set(6, key, SE_KEY_128_SIZE);
+	se_aes_key_set(9, key + SE_KEY_128_SIZE, SE_KEY_128_SIZE);
+	memset(key, 0, sizeof(key));
+
+	return 0;
+}
+
+int hos_nca_key_area_keygen(u32 mkey, u32 index, const u8 *key_area, u8 *key)
+{
+	if (mkey > nca_mkey_top || index > 2)
+		return 1;
+
+	_nca_kek(6, mkey, key_area_key_sources[index]);
+	se_aes_crypt_ecb(6, DECRYPT, key, key_area, SE_KEY_128_SIZE);
+	se_aes_key_set(6, key, SE_KEY_128_SIZE);
+
+	return 0;
+}
+
+void hos_nca_keys_clear()
+{
+	se_aes_key_clear(6);
+	se_aes_key_clear(9);
+	memset(nca_mkeys, 0, sizeof(nca_mkeys));
+}

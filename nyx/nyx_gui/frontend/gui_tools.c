@@ -24,6 +24,9 @@
 
 #include "gui.h"
 #include "gui_tools.h"
+#include "gui_info.h"
+#include "gui_bootcheck.h"
+#include "gui_files.h"
 #include "gui_tools_partition_manager.h"
 #include "gui_emmc_tools.h"
 #include "fe_emummc_tools.h"
@@ -41,11 +44,6 @@ static bool usb_msc_emmc_read_only;
 static void _run_ums_type(u8 type);
 
 extern char *emmcsn_path_impl(char *path, char *sub_dir, char *filename, sdmmc_storage_t *storage);
-
-static lv_obj_t *_create_container(lv_obj_t *parent, const char *title)
-{
-	return nyx_section_create(parent, title, (LV_HOR_RES / 9) * 4);
-}
 
 bool get_set_autorcm_status(bool toggle)
 {
@@ -669,8 +667,30 @@ static void _ctrl_action(u32 action, u32 arg)
 	}
 }
 
+// Sets the clock offset from the host's local time and saves it
+static void _ctrl_apply_time(u32 epoch)
+{
+	rtc_time_t time;
+	max77620_rtc_get_time(&time);
+	n_cfg.timeoffset = epoch - max77620_rtc_date_to_epoch(&time);
+
+	max77620_rtc_epoch_to_date(epoch, &time);
+	u16 md = (time.month << 8) | time.day;
+	if (n_cfg.timedst && md >= 0x31C && md < 0xA1C)
+		n_cfg.timeoffset -= 3600;
+	if (!n_cfg.timeoffset)
+		n_cfg.timeoffset = 1;
+
+	max77620_rtc_set_epoch_offset((int)n_cfg.timeoffset);
+	create_nyx_config_entry(false);
+}
+
 static void _usb_ctrl_poll(void *param)
 {
+	u32 epoch;
+	if (usb_hekate_take_time(&epoch))
+		_ctrl_apply_time(epoch);
+
 	if (usb_device_gadget_ctrl_poll(&usb_ctrl_ctxt))
 	{
 		u32 action = usb_ctrl_ctxt.action;
@@ -792,6 +812,7 @@ static lv_result_t _create_window_usb_tools(lv_obj_t *parent)
 	nyx_btn_create(row, "BOOT1", _action_ums_emuemmc_boot1);
 
 	row = _create_btn_row(h1);
+	lv_obj_set_width(row, LV_PCT(100));
 	nyx_hint_create(row,
 		"Allows you to mount the eMMC/emuMMC.\n"
 		"#C7EA46 Default access is# #FF8000 read-only.#");
@@ -1466,148 +1487,72 @@ out_end:
 	return LV_RESULT_OK;
 }
 
-static void _set_tab_flex(lv_obj_t *parent)
+/// Column that stacks tool sections
+static lv_obj_t *_create_tools_column(lv_obj_t *parent)
 {
-	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW_WRAP);
-	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-	lv_obj_set_style_pad_top(parent, LV_DPI / 4, 0);
+	lv_obj_t *col = nyx_cont_create(parent);
+	lv_obj_set_width(col, (LV_HOR_RES / 9) * 4);
+	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(col, LV_DPI / 6, 0);
+	lv_obj_set_style_pad_bottom(col, LV_DPI / 4, 0);
+
+	return col;
 }
 
-static void _create_tab_tools_emmc_sd_usb(lv_obj_t *parent)
+/// Section of tool rows
+static lv_obj_t *_create_tools_section(lv_obj_t *col, const char *title)
 {
-	_set_tab_flex(parent);
+	lv_obj_t *section = nyx_section_create(col, title, LV_PCT(100));
+	lv_obj_set_style_pad_row(section, LV_DPI / 25, 0);
 
-	// Create Backup & Restore container.
-	lv_obj_t *h1 = _create_container(parent, "Backup & Restore");
-
-	// Create Backup eMMC button.
-	lv_obj_t *btn = nyx_btn_create(h1, SYMBOL_UPLOAD"  Backup eMMC", create_window_backup_restore_tool);
-	nyx_btn_bg_transp(btn);
-
-	nyx_hint_create(h1,
-		"Allows you to backup eMMC/emuMMC partitions individually\n"
-		"or as a whole raw image to the SD card.\n"
-		"#C7EA46 Supports SD cards from# #FF8000 4GB# #C7EA46 and up. #"
-		"#FF8000 FAT32# #C7EA46 and ##FF8000 exFAT##C7EA46 .#");
-
-	// Create Restore eMMC button.
-	lv_obj_t *btn2 = nyx_btn_create(h1, SYMBOL_DOWNLOAD"  Restore eMMC", create_window_backup_restore_tool);
-	nyx_btn_bg_transp(btn2);
-	lv_obj_set_style_margin_top(btn2, LV_DPI / 5, 0);
-
-	nyx_hint_create(h1,
-		"Allows you to restore eMMC/emuMMC partitions individually\n"
-		"or as a whole raw image from the SD card.\n"
-		"#C7EA46 Supports SD cards from# #FF8000 4GB# #C7EA46 and up. #"
-		"#FF8000 FAT32# #C7EA46 and ##FF8000 exFAT##C7EA46 .#");
-
-	// Create Misc container.
-	lv_obj_t *h2 = _create_container(parent, "SD Partitions & USB");
-
-	// Create Partition SD Card button.
-	lv_obj_t *btn3 = nyx_btn_create(h2, SYMBOL_SD"  Partition SD Card", create_window_sd_partition_manager);
-	nyx_btn_bg_transp(btn3);
-	nyx_obj_set_long_action(btn3, create_window_emmc_partition_manager);
-
-	nyx_hint_create(h2,
-		"Allows you to partition the SD Card for using it with #C7EA46 emuMMC#,\n"
-		"#C7EA46 Android# and #C7EA46 Linux#. You can also flash Linux and Android.\n");
-
-	// Create USB Tools button.
-	lv_obj_t *btn4 = nyx_btn_create(h2, SYMBOL_USB"  USB Tools", _create_window_usb_tools);
-	nyx_btn_bg_transp(btn4);
-	lv_obj_set_style_margin_top(btn4, LV_DPI / 5, 0);
-
-	nyx_hint_create(h2,
-		"#C7EA46 USB mass storage#, #C7EA46 gamepad# and other USB tools.\n"
-		"Mass storage can mount SD, eMMC and emuMMC. The\n"
-		"gamepad transforms the Switch into an input device.#");
-}
-
-static void _create_tab_tools_arc_rcm_pkg12(lv_obj_t *parent)
-{
-	_set_tab_flex(parent);
-
-	// Create Misc container.
-	lv_obj_t *h1 = _create_container(parent, "Misc");
-
-	// Create fix archive bit button.
-	lv_obj_t *btn = nyx_btn_create(h1, SYMBOL_DIRECTORY"  Fix Archive Bit", _create_window_unset_abit_tool);
-	nyx_btn_bg_transp(btn);
-
-	nyx_hint_create(h1,
-		"Allows you to fix the archive bit for all folders including the\n"
-		"root and emuMMC \'Nintendo\' folders.\n"
-		"#C7EA46 It sets the archive bit to folders named with ##FF8000 .[ext]#\n"
-		"#FF8000 Use that option when you have corruption messages.#");
-
-	// Create Fix touch calibration button.
-	lv_obj_t *btn2 = nyx_btn_create(h1, SYMBOL_KEYBOARD"  Calibrate Touchscreen", _create_mbox_fix_touchscreen);
-	nyx_btn_bg_transp(btn2);
-	lv_obj_set_style_margin_top(btn2, LV_DPI / 5, 0);
-
-	nyx_hint_create(h1,
-		"Allows you to calibrate the touchscreen module.\n"
-		"#FF8000 This can fix any issues with touchscreen in Nyx and HOS.#");
-
-	// Create Others container.
-	lv_obj_t *h2 = _create_container(parent, "Others");
-
-	// Create AutoRCM On/Off button.
-	lv_obj_t *btn3 = lv_button_create(h2);
-	nyx_create_onoff_button(h2, btn3, SYMBOL_REFRESH"  AutoRCM", _create_mbox_autorcm_status, hekate_bg != NULL);
-
-	// Set default state for AutoRCM and lock it out if patched unit.
-	lv_obj_set_checked(btn3, get_set_autorcm_status(false));
-	nyx_generic_onoff_toggle(btn3);
-
-	if (h_cfg.rcm_patched)
-		lv_obj_set_disabled(btn3, true);
-	autorcm_btn = btn3;
-
-	char *txt_buf = malloc(SZ_4K);
-
-	s_printf(txt_buf,
-		"Allows you to enter RCM without using #C7EA46 VOL+# & #C7EA46 HOME# (jig).\n"
-		"#FF8000 It can restore all versions of AutoRCM whenever requested.#\n"
-		"#FF3C28 This corrupts the BCT and you can't boot without a custom#\n"
-		"#FF3C28 bootloader.#");
-
-	if (h_cfg.rcm_patched)
-		strcat(txt_buf, " #FF8000 This is disabled because this unit is patched!#");
-
-	nyx_hint_create(h2, txt_buf);
-	free(txt_buf);
-
-	// Create Dump Package1/2 button.
-	lv_obj_t *btn4 = nyx_btn_create(h2, SYMBOL_MODULES"  Dump Package1/2", _create_window_dump_pk12_tool);
-	nyx_btn_bg_transp(btn4);
-	lv_obj_set_style_margin_top(btn4, LV_DPI / 5, 0);
-
-	nyx_hint_create(h2,
-		"Allows you to dump and decrypt pkg1 and pkg2 and further\n"
-		"split it up into their individual parts. It also dumps the kip1.");
+	return section;
 }
 
 void create_tab_tools(lv_obj_t *parent)
 {
-	lv_obj_set_scrollable(parent, false);
+	lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(parent, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+	lv_obj_set_style_pad_top(parent, LV_DPI / 6, 0);
 
-	lv_obj_t *tv = lv_tabview_create(parent);
-	lv_tabview_set_tab_bar_position(tv, LV_DIR_BOTTOM);
-	lv_tabview_set_tab_bar_size(tv, LV_DPI / 2);
-	lv_obj_set_size(tv, LV_HOR_RES, LV_PCT(100));
-	lv_obj_set_scrollable(lv_tabview_get_content(tv), false);
+	lv_obj_t *col_l = _create_tools_column(parent);
+	lv_obj_t *col_r = _create_tools_column(parent);
 
-	lv_obj_t *tab1 = lv_tabview_add_tab(tv, "eMMC "SYMBOL_DOT" SD Partitions "SYMBOL_DOT" USB");
-	lv_obj_t *tab2 = lv_tabview_add_tab(tv, "Arch bit "SYMBOL_DOT" RCM "SYMBOL_DOT" Touch "SYMBOL_DOT" Pkg1/2");
+	lv_obj_t *h1 = _create_tools_section(col_l, "Backup & Restore");
 
-	lv_obj_t *tab_bar = lv_tabview_get_tab_bar(tv);
-	for (u32 i = 0; i < lv_obj_get_child_count(tab_bar); i++)
-		lv_obj_set_style_border_side(lv_obj_get_child(tab_bar, i), LV_BORDER_SIDE_TOP, 0);
+	nyx_link_row_create(h1, SYMBOL_UPLOAD, "Backup eMMC", "Save partitions or full images.", create_window_backup_restore_tool);
+	lv_obj_t *btn = nyx_link_row_create(h1, SYMBOL_DOWNLOAD, "Restore eMMC", "Write a backup back to the eMMC or emuMMC.", create_window_backup_restore_tool);
+	nyx_obj_set_idx(btn, 1);
 
-	_create_tab_tools_emmc_sd_usb(tab1);
-	_create_tab_tools_arc_rcm_pkg12(tab2);
+	lv_obj_t *h2 = _create_tools_section(col_l, "SD Card");
 
-	lv_tabview_set_active(tv, 0, LV_ANIM_OFF);
+	btn = nyx_link_row_create(h2, SYMBOL_SD, "Partition SD Card", "Make room for #C7EA46 emuMMC#, #C7EA46 Android# and #C7EA46 Linux#.", create_window_sd_partition_manager);
+	nyx_obj_set_long_action(btn, create_window_emmc_partition_manager);
+	nyx_link_row_create(h2, SYMBOL_DIRECTORY, "File Browser", "Browse and edit the files on the SD card.", create_window_file_browser);
+	nyx_link_row_create(h2, SYMBOL_FILE_ARC, "Fix Archive Bit", "Use this when HOS reports corrupted data.", _create_window_unset_abit_tool);
+
+	lv_obj_t *h3 = _create_tools_section(col_r, "USB & Checks");
+
+	nyx_link_row_create(h3, SYMBOL_USB, "USB Tools", "Mount storage or use it as a gamepad.", _create_window_usb_tools);
+	nyx_link_row_create(h3, SYMBOL_OK, "Boot Check", "Check Atmosphère against the firmware.", create_window_boot_check);
+
+	lv_obj_t *h4 = _create_tools_section(col_r, "Advanced");
+
+	nyx_link_row_create(h4, SYMBOL_MODULES, "Dump Package1/2", "Save package1 and package2 from the eMMC.", _create_window_dump_pk12_tool);
+	nyx_link_row_create(h4, SYMBOL_SHUFFLE, "KFuses", "Save the KFuses to the SD card.", create_window_kfuse_dump);
+	bool lockpick = lockpick_exists_check();
+	btn = nyx_link_row_create(h4, SYMBOL_KEY, "Lockpick", lockpick ? "Derive the console keys." : "#FFDD00 Lockpick_RCM.bin is missing or old.#", create_mbox_lockpick);
+	lv_obj_set_disabled(btn, !lockpick);
+	nyx_link_row_create(h4, SYMBOL_KEYBOARD, "Calibrate Touch", "Fix taps that land off target.", _create_mbox_fix_touchscreen);
+
+	if (!h_cfg.rcm_patched)
+	{
+		lv_obj_t *btn_rcm = lv_button_create(h4);
+		nyx_create_onoff_button(h4, btn_rcm, SYMBOL_REFRESH"  AutoRCM", _create_mbox_autorcm_status, hekate_bg != NULL);
+		lv_obj_set_checked(btn_rcm, get_set_autorcm_status(false));
+		nyx_generic_onoff_toggle(btn_rcm);
+		autorcm_btn = btn_rcm;
+
+		lv_obj_t *hint = nyx_hint_create(h4, "Enter RCM without a jig. #FF3C28 It needs a custom bootloader to boot.#");
+		lv_obj_set_style_pad_hor(hint, LV_DPI / 4, 0);
+	}
 }

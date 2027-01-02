@@ -18,5 +18,7 @@
 #define _GUI_DOCK_H_
 
 void nyx_dock_init();
+// Brings the TV link up again with the current mode
+void nyx_dock_restart();
 
 #endif

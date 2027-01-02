@@ -35,11 +35,17 @@
 #define COLOR_DANGER_PR        lv_color_hex(0xA82820)
 #define COLOR_DANGER_TEXT      lv_color_hex(0xFF6B60)
 
+#define NYX_CORNERS_ROUNDED    0
+#define NYX_CORNERS_SUBTLE     1
+#define NYX_CORNERS_SQUARE     2
+
 #define COLOR_HOS_TURQUOISE_EX(hue) ((hue) ? lv_color_hsv_to_rgb(hue, 100, 100) : lv_color_hsv_to_rgb(53, 8, 90))
 
 LV_FONT_DECLARE(nyx_font_20)
+LV_FONT_DECLARE(nyx_font_24)
 LV_FONT_DECLARE(nyx_font_30)
 LV_FONT_DECLARE(nyx_font_mono)
+LV_FONT_DECLARE(nyx_font_mono_24)
 LV_FONT_DECLARE(nyx_symbol_20)
 LV_FONT_DECLARE(nyx_symbol_30)
 LV_FONT_DECLARE(nyx_symbol_120)
@@ -84,10 +90,25 @@ typedef struct _nyx_styles_t
 } nyx_styles_t;
 
 extern uint32_t theme_bg_color;
+extern uint32_t nyx_corners;
+extern bool nyx_reduce_motion;
+extern const lv_font_t *nyx_font_text;
+extern const lv_font_t *nyx_font_code;
 extern nyx_palette_t nyx_pal;
 extern nyx_styles_t nyx_st;
 
 // Builds the palette from the background base color (0: default dark) and accent hue (0: default teal)
-lv_theme_t *nyx_theme_init(lv_display_t *disp, uint32_t bg_color, uint16_t hue);
+typedef struct _nyx_theme_opts_t
+{
+	uint32_t corners;
+	bool large_text;
+	bool high_contrast;
+	bool reduce_motion;
+} nyx_theme_opts_t;
+
+lv_theme_t *nyx_theme_init(lv_display_t *disp, uint32_t bg_color, uint16_t hue, const nyx_theme_opts_t *opts);
+
+// Scales a corner radius to the chosen corner style
+int32_t nyx_radius(int32_t r);
 
 #endif

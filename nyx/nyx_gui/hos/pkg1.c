@@ -157,3 +157,57 @@ const u8 *pkg1_unpack(void *wm_dst, void *sm_dst, void *ldr_dst, const pkg1_id_t
 
 	return sec_map;
 }
+
+#define FW(a, b, c) (((a) << 24) | ((b) << 16) | ((c) << 8))
+
+static const u32 _pkg1_fw[][2] = {
+	{ FW( 1, 0, 0), FW( 1, 0, 0) },
+	{ FW( 2, 0, 0), FW( 2, 3, 0) },
+	{ FW( 3, 0, 0), FW( 3, 0, 0) },
+	{ FW( 3, 0, 1), FW( 3, 0, 2) },
+	{ FW( 4, 0, 0), FW( 4, 1, 0) },
+	{ FW( 5, 0, 0), FW( 5, 1, 0) },
+	{ FW( 6, 0, 0), FW( 6, 1, 0) },
+	{ FW( 6, 2, 0), FW( 6, 2, 0) },
+	{ FW( 7, 0, 0), FW( 7, 0, 0) },
+	{ FW( 7, 0, 1), FW( 7, 0, 1) },
+	{ FW( 8, 0, 0), FW( 8, 0, 1) },
+	{ FW( 8, 1, 0), FW( 8, 1, 1) },
+	{ FW( 9, 0, 0), FW( 9, 0, 1) },
+	{ FW( 9, 1, 0), FW( 9, 2, 0) },
+	{ FW(10, 0, 0), FW(10, 2, 0) },
+	{ FW(11, 0, 0), FW(11, 0, 1) },
+	{ FW(12, 0, 0), FW(12, 0, 1) },
+	{ FW(12, 0, 2), FW(12, 0, 3) },
+	{ FW(12, 1, 0), FW(12, 1, 0) },
+	{ FW(13, 0, 0), FW(13, 2, 0) },
+	{ FW(13, 2, 1), FW(13, 2, 1) },
+	{ FW(14, 0, 0), FW(14, 1, 2) },
+	{ FW(15, 0, 0), FW(15, 0, 1) },
+	{ FW(16, 0, 0), FW(16, 1, 0) },
+	{ FW(17, 0, 0), FW(17, 0, 1) },
+	{ FW(18, 0, 0), FW(18, 1, 0) },
+	{ FW(19, 0, 0), FW(19, 0, 1) },
+	{ FW(20, 0, 0), FW(20, 5, 0) },
+	{ FW(21, 0, 0), FW(21, 2, 0) },
+	{ FW(22, 0, 0), FW(22, 5, 0) },
+	{ FW(23, 0, 0), FW(23, 0, 1) },
+	{ FW(23, 5, 0), FW(23, 255, 255) },
+};
+
+static_assert(ARRAY_SIZE(_pkg1_fw) == ARRAY_SIZE(_pkg1_ids), "pkg1 firmware table is out of sync!");
+
+bool pkg1_fw_range(const char *date, u32 *min, u32 *max)
+{
+	for (u32 i = 0; i < ARRAY_SIZE(_pkg1_ids); i++)
+	{
+		if (!memcmp(date, _pkg1_ids[i].id, 8))
+		{
+			*min = _pkg1_fw[i][0];
+			*max = _pkg1_fw[i][1];
+			return true;
+		}
+	}
+
+	return false;
+}

@@ -101,6 +101,11 @@ void hos_eks_clear(u32 mkey);
 int  hos_keygen(pkg1_eks_t *eks, u32 mkey, tsec_ctxt_t *tsec_ctxt);
 int  hos_bis_keygen();
 void hos_bis_keys_clear();
+/// Sets the NCA header key in keyslots 6 (data) and 9 (tweak). Run after hos_bis_keygen.
+int  hos_nca_header_keygen();
+/// Decrypts one key area entry with the key area key at index into key and sets it in keyslot 6.
+int  hos_nca_key_area_keygen(u32 mkey, u32 index, const u8 *key_area, u8 *key);
+void hos_nca_keys_clear();
 int  hos_dump_cal0();
 
 #endif

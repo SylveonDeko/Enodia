@@ -172,16 +172,31 @@
 
 #define DC_B(off)  DISPLAY_B(off)
 
-// 1920x1080@60, CEA-861 timing with positive syncs
-#define MODE_WIDTH     1920
-#define MODE_HEIGHT    1080
-#define MODE_PCLK_KHZ  148500
-#define MODE_HFP       88
-#define MODE_HSYNC     44
-#define MODE_HBP       148
-#define MODE_VFP       4
-#define MODE_VSYNC     5
-#define MODE_VBP       36
+typedef struct _dp_mode_t
+{
+	u32 width, height, pclk_khz;
+	u32 hfp, hsync, hbp;
+	u32 vfp, vsync, vbp;
+	u32 plld2_divp;
+} dp_mode_t;
+
+// CEA-861 timings with positive syncs
+static const dp_mode_t dp_modes[DP_MODE_MAX] = {
+	{ 1920, 1080, 148500,  88, 44, 148, 4, 5, 36, 5 },
+	{ 1280,  720,  74250, 110, 40, 220, 5, 5, 20, 8 },
+};
+
+static const dp_mode_t *mode = &dp_modes[DP_MODE_1080P];
+
+#define MODE_WIDTH     (mode->width)
+#define MODE_HEIGHT    (mode->height)
+#define MODE_PCLK_KHZ  (mode->pclk_khz)
+#define MODE_HFP       (mode->hfp)
+#define MODE_HSYNC     (mode->hsync)
+#define MODE_HBP       (mode->hbp)
+#define MODE_VFP       (mode->vfp)
+#define MODE_VSYNC     (mode->vsync)
+#define MODE_VBP       (mode->vbp)
 #define MODE_HTOTAL    (MODE_WIDTH  + MODE_HFP + MODE_HSYNC + MODE_HBP)
 #define MODE_VTOTAL    (MODE_HEIGHT + MODE_VFP + MODE_VSYNC + MODE_VBP)
 
@@ -878,7 +893,7 @@ int dp_init(u32 max_lanes, void *fb)
 	if (_dp_probe(max_lanes))
 		goto error;
 
-	if (clock_enable_plld2(23, 5, 0xF680, tegra_t210))
+	if (clock_enable_plld2(23, mode->plld2_divp, 0xF680, tegra_t210))
 		goto error;
 	clock_enable_disp2();
 	_dp_dc_init(fb);
@@ -1026,4 +1041,9 @@ bool dp_link_ok()
 		return false;
 
 	return _dp_lanes_ok(status, BIT(0) | BIT(1) | BIT(2)) && (status[2] & BIT(0));
+}
+
+void dp_set_mode(u32 idx)
+{
+	mode = &dp_modes[idx < DP_MODE_MAX ? idx : DP_MODE_1080P];
 }

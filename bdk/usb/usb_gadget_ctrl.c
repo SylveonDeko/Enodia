@@ -146,6 +146,62 @@ static int _ctrl_send_csw(u32 tag, u32 residue, u8 status)
 	return ctrl_io->write(ctrl_in_buf, CTRL_CSW_LEN, true);
 }
 
+// Takes the data stage of a host to device command into ctrl_out_buf
+static bool _ctrl_recv(u32 len)
+{
+	u32 got = 0;
+
+	return !ctrl_io->read(ctrl_out_buf, len, &got) && got == len;
+}
+
+// SD file commands, reads fill ctrl_in_buf and set size, consumed is set once the host data is taken
+static bool _ctrl_file(ctrl_cbw_t *cbw, bool to_host, u32 len, u32 *size, bool *consumed)
+{
+	switch (cbw->cb[1])
+	{
+	case HEKATE_FILE_OPEN_WRITE:
+	case HEKATE_FILE_OPEN_READ:
+	case HEKATE_FILE_MKDIR:
+		if (to_host || !len || len > HEKATE_USB_PATH_MAX || !_ctrl_recv(len))
+			return false;
+		*consumed = true;
+		ctrl_out_buf[len] = 0;
+		if (cbw->cb[1] == HEKATE_FILE_MKDIR)
+			return !usb_hekate_mkdir((char *)ctrl_out_buf);
+		return !usb_hekate_file_open((char *)ctrl_out_buf, cbw->cb[1] == HEKATE_FILE_OPEN_WRITE,
+			(cbw->cb[2] << 24) | (cbw->cb[3] << 16) | (cbw->cb[4] << 8) | cbw->cb[5]);
+
+	case HEKATE_FILE_WRITE:
+		if (to_host || !len || len > CTRL_MAX_DATA || !_ctrl_recv(len))
+			return false;
+		*consumed = true;
+		return !usb_hekate_file_write(ctrl_out_buf, len);
+
+	case HEKATE_FILE_READ:
+		if (!to_host || len > CTRL_MAX_DATA)
+			return false;
+		return !usb_hekate_file_read(ctrl_in_buf, len, size);
+
+	case HEKATE_FILE_SIZE:
+	{
+		if (!to_host || len < sizeof(u64))
+			return false;
+		u64 fsize = usb_hekate_file_size();
+		memcpy(ctrl_in_buf, &fsize, sizeof(u64));
+		*size = sizeof(u64);
+		return true;
+	}
+
+	case HEKATE_FILE_CLOSE:
+		if (len)
+			return false;
+		usb_hekate_file_close();
+		return true;
+	}
+
+	return false;
+}
+
 static bool _ctrl_handle_cbw(usb_ctxt_t *usbs, ctrl_cbw_t *cbw)
 {
 	bool to_host = cbw->flags & 0x80;
@@ -206,6 +262,24 @@ static bool _ctrl_handle_cbw(usb_ctxt_t *usbs, ctrl_cbw_t *cbw)
 			goto unsupported;
 		usb_hekate_set_pad((cbw->cb[2] << 24) | (cbw->cb[3] << 16) | (cbw->cb[4] << 8) | cbw->cb[5]);
 		break;
+
+	case SC_HEKATE_TIME:
+		if (len)
+			goto unsupported;
+		usb_hekate_set_time((cbw->cb[2] << 24) | (cbw->cb[3] << 16) | (cbw->cb[4] << 8) | cbw->cb[5]);
+		break;
+
+	case SC_HEKATE_FILE:
+	{
+		bool consumed = false;
+		if (_ctrl_file(cbw, to_host, len, &size, &consumed))
+			break;
+		if (!consumed)
+			goto unsupported;
+		status = CTRL_STATUS_FAIL;
+		len = 0;
+		break;
+	}
 
 	case SC_HEKATE_TEXT:
 		if (to_host || len > HEKATE_USB_TEXT_MAX)

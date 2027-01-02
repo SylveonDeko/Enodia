@@ -22,6 +22,24 @@
 // System settings save, holds the Bluetooth pairing database
 #define HOS_SAVE_SYSTEM_SETTINGS 0x8000000000000050ull
 
-void *hos_system_save_read(u64 save_id, u32 emu_sector, u32 *size);
+void *hos_system_save_read(u64 save_id, u32 emu_sector, const char *emu_path, u32 *size);
+
+/// What the Boot Check found on the sysMMC or an emuMMC.
+typedef struct _hos_boot_check_t
+{
+	char pkg1_date[15];
+	bool pkg1_read;
+	bool gpt;
+	bool gpt_backup;
+	bool parts;
+	bool system;
+	u32  sectors;
+	u32  have;
+	u32  fw;
+	char fw_str[24];
+} hos_boot_check_t;
+
+/// Reads the BOOT0 package1 date and checks the GPT and SYSTEM of the sysMMC, or of the emuMMC at emu_sector or in emu_path.
+int hos_boot_check(u32 emu_sector, const char *emu_path, hos_boot_check_t *c);
 
 #endif

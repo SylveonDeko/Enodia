@@ -18,15 +18,20 @@
 #include "nyx_theme.h"
 #include <libs/lvgl/src/themes/lv_theme_private.h>
 
-#define RADIUS_SMALL  6
-#define RADIUS        10
-#define RADIUS_LARGE  16
+#define RADIUS_SMALL  nyx_radius(6)
+#define RADIUS        nyx_radius(10)
+#define RADIUS_LARGE  nyx_radius(16)
 #define PAD_SMALL     8
 #define PAD           16
 #define PAD_LARGE     24
 #define TRANS_TIME    120
 
 uint32_t theme_bg_color;
+uint32_t nyx_corners;
+bool nyx_reduce_motion;
+const lv_font_t *nyx_font_text = &nyx_font_20;
+const lv_font_t *nyx_font_code = &nyx_font_mono;
+static bool high_contrast;
 nyx_palette_t nyx_pal;
 nyx_styles_t nyx_st;
 
@@ -74,6 +79,16 @@ static struct
 	lv_style_t focus_ring;
 } s;
 
+int32_t nyx_radius(int32_t r)
+{
+	if (nyx_corners == NYX_CORNERS_SQUARE)
+		return 0;
+	if (nyx_corners == NYX_CORNERS_SUBTLE)
+		return (r * 2 + 4) / 5;
+
+	return r;
+}
+
 static lv_color_t _hex_bg(uint32_t base, uint32_t add, uint32_t def)
 {
 	return lv_color_hex(base ? (base + add) : def);
@@ -93,6 +108,13 @@ static void _palette_init(uint32_t bg, uint16_t hue)
 	nyx_pal.bar         = _hex_bg(bg, 0x202020, 0x3D3D3D);
 	nyx_pal.press       = _hex_bg(bg, 0x232323, 0x404040);
 	nyx_pal.line        = _hex_bg(bg, 0x383838, 0x555555);
+
+	if (high_contrast)
+	{
+		nyx_pal.text     = lv_color_white();
+		nyx_pal.text_dim = lv_color_hex(0xE0E0E0);
+		nyx_pal.line     = lv_color_hex(0xA0A0A0);
+	}
 }
 
 static void _style_reset(lv_style_t *style)
@@ -110,7 +132,7 @@ static void _styles_init()
 		LV_STYLE_TRANSFORM_WIDTH, LV_STYLE_TRANSFORM_HEIGHT, 0
 	};
 	static lv_style_transition_dsc_t trans;
-	lv_style_transition_dsc_init(&trans, trans_props, lv_anim_path_ease_out, TRANS_TIME, 0, NULL);
+	lv_style_transition_dsc_init(&trans, trans_props, lv_anim_path_ease_out, nyx_reduce_motion ? 0 : TRANS_TIME, 0, NULL);
 
 	_style_reset(&s.transition);
 	lv_style_set_transition(&s.transition, &trans);
@@ -119,7 +141,7 @@ static void _styles_init()
 	lv_style_set_bg_opa(&s.scr, LV_OPA_COVER);
 	lv_style_set_bg_color(&s.scr, nyx_pal.bg);
 	lv_style_set_text_color(&s.scr, nyx_pal.text);
-	lv_style_set_text_font(&s.scr, &nyx_font_20);
+	lv_style_set_text_font(&s.scr, nyx_font_text);
 	lv_style_set_line_color(&s.scr, nyx_pal.line);
 
 	_style_reset(&s.cont);
@@ -147,7 +169,8 @@ static void _styles_init()
 	lv_style_set_pad_hor(&s.btn, PAD);
 	lv_style_set_pad_ver(&s.btn, PAD_SMALL + 2);
 	lv_style_set_pad_gap(&s.btn, PAD_SMALL);
-	lv_style_set_border_width(&s.btn, 0);
+	lv_style_set_border_width(&s.btn, high_contrast ? 2 : 0);
+	lv_style_set_border_color(&s.btn, nyx_pal.line);
 
 	_style_reset(&s.btn_pr);
 	lv_style_set_bg_color(&s.btn_pr, nyx_pal.press);
@@ -249,7 +272,7 @@ static void _styles_init()
 	lv_style_set_min_height(&nyx_st.list_btn, 52);
 	lv_style_set_border_side(&nyx_st.list_btn, LV_BORDER_SIDE_BOTTOM);
 	lv_style_set_border_width(&nyx_st.list_btn, 1);
-	lv_style_set_border_color(&nyx_st.list_btn, nyx_pal.bg_light);
+	lv_style_set_border_color(&nyx_st.list_btn, high_contrast ? nyx_pal.line : nyx_pal.bg_light);
 	lv_style_set_pad_hor(&nyx_st.list_btn, PAD);
 	lv_style_set_pad_ver(&nyx_st.list_btn, PAD_SMALL + 4);
 	lv_style_set_pad_column(&nyx_st.list_btn, PAD);
@@ -399,16 +422,16 @@ static void _styles_init()
 	_style_reset(&nyx_st.hint);
 	lv_style_set_text_color(&nyx_st.hint, nyx_pal.text_dim);
 	lv_style_set_text_letter_space(&nyx_st.hint, 0);
-	lv_style_set_text_font(&nyx_st.hint, &nyx_font_20);
+	lv_style_set_text_font(&nyx_st.hint, nyx_font_text);
 
 	_style_reset(&nyx_st.hint_white);
 	lv_style_set_text_color(&nyx_st.hint_white, nyx_pal.text);
 	lv_style_set_text_letter_space(&nyx_st.hint_white, 0);
-	lv_style_set_text_font(&nyx_st.hint_white, &nyx_font_20);
+	lv_style_set_text_font(&nyx_st.hint_white, nyx_font_text);
 
 	_style_reset(&nyx_st.mono);
 	lv_style_set_text_color(&nyx_st.mono, lv_color_hex(0xD8D8D8));
-	lv_style_set_text_font(&nyx_st.mono, &nyx_font_mono);
+	lv_style_set_text_font(&nyx_st.mono, nyx_font_code);
 	lv_style_set_text_letter_space(&nyx_st.mono, 0);
 	lv_style_set_text_line_space(&nyx_st.mono, 0);
 
@@ -633,9 +656,14 @@ static void _theme_apply(lv_theme_t *th, lv_obj_t *obj)
 	}
 }
 
-lv_theme_t *nyx_theme_init(lv_display_t *disp, uint32_t bg_color, uint16_t hue)
+lv_theme_t *nyx_theme_init(lv_display_t *disp, uint32_t bg_color, uint16_t hue, const nyx_theme_opts_t *opts)
 {
 	theme_bg_color = bg_color;
+	nyx_corners = opts->corners;
+	nyx_reduce_motion = opts->reduce_motion;
+	high_contrast = opts->high_contrast;
+	nyx_font_text = opts->large_text ? &nyx_font_24 : &nyx_font_20;
+	nyx_font_code = opts->large_text ? &nyx_font_mono_24 : &nyx_font_mono;
 
 	_palette_init(bg_color, hue);
 	_styles_init();
@@ -643,8 +671,8 @@ lv_theme_t *nyx_theme_init(lv_display_t *disp, uint32_t bg_color, uint16_t hue)
 	theme.disp = disp;
 	theme.color_primary = nyx_pal.accent;
 	theme.color_secondary = nyx_pal.orange;
-	theme.font_small = &nyx_font_20;
-	theme.font_normal = &nyx_font_20;
+	theme.font_small = nyx_font_text;
+	theme.font_normal = nyx_font_text;
 	theme.font_large = &nyx_font_30;
 	theme.apply_cb = _theme_apply;
 

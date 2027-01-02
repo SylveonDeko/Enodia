@@ -268,6 +268,23 @@ skip_main_cfg_parse:
 					n_cfg.jc_force_right = atoi(kv->val) == 1;
 				else if (!strcmp("bluetooth",    kv->key))
 					n_cfg.bt_enable      = atoi(kv->val) == 1;
+				else if (!strcmp("bootlast",     kv->key))
+					n_cfg.boot_last      = atoi(kv->val) == 1;
+				else if (!strcmp("tvmode",       kv->key))
+					n_cfg.tv_mode        = atoi(kv->val);
+				else if (!strcmp("corners",      kv->key))
+					n_cfg.corners        = (u32)atoi(kv->val) <= NYX_CORNERS_SQUARE ? atoi(kv->val) : 0;
+				else if (!strcmp("textsize",     kv->key))
+					n_cfg.large_text     = atoi(kv->val) == 1;
+				else if (!strcmp("contrast",     kv->key))
+					n_cfg.high_contrast  = atoi(kv->val) == 1;
+				else if (!strcmp("reducemotion", kv->key))
+					n_cfg.reduce_motion  = atoi(kv->val) == 1;
+				else if (!strcmp("wallpaper",    kv->key))
+				{
+					strncpy(n_cfg.wallpaper, kv->val, sizeof(n_cfg.wallpaper) - 1);
+					n_cfg.wallpaper[sizeof(n_cfg.wallpaper) - 1] = 0;
+				}
 				else if (!strcmp("bpmpclock",    kv->key))
 					n_cfg.bpmp_clock     = atoi(kv->val);
 			}
@@ -301,7 +318,8 @@ static void nyx_load_bg_icons()
 		icon_payload = bmp_to_lvimg_obj("bootloader/res/icon_payload.bmp");
 
 	// Load background resource if any.
-	hekate_bg = bmp_to_lvimg_obj("bootloader/res/background.bmp");
+	if (strcmp(n_cfg.wallpaper, "none"))
+		hekate_bg = bmp_to_lvimg_obj(n_cfg.wallpaper[0] ? n_cfg.wallpaper : "bootloader/res/background.bmp");
 }
 
 #define EXCP_EN_ADDR   0x4003FF1C

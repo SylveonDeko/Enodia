@@ -60,6 +60,13 @@ typedef struct _nyx_config
 	u32 jc_force_right;
 	u32 bt_enable;
 	u32 bpmp_clock;
+	u32 boot_last;
+	u32 tv_mode;
+	u32 corners;
+	u32 large_text;
+	u32 high_contrast;
+	u32 reduce_motion;
+	char wallpaper[128];
 } nyx_config;
 
 extern hekate_config h_cfg;

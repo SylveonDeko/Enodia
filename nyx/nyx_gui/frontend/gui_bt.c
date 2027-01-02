@@ -196,11 +196,11 @@ static void _bt_sha256(void *hash, const void *data, u32 size)
 	se_sha_hash_256_oneshot(hash, data, size);
 }
 
-// Takes the controllers HOS paired on this console, from the settings save of the sysMMC or of a raw emuMMC
-static bool _bt_import_hos(u32 emu_sector)
+// Takes the controllers HOS paired on this console, from the settings save of the sysMMC or of an emuMMC
+static bool _bt_import_hos(u32 emu_sector, const char *emu_path)
 {
 	u32 img_size;
-	u8 *img = hos_system_save_read(HOS_SAVE_SYSTEM_SETTINGS, emu_sector, &img_size);
+	u8 *img = hos_system_save_read(HOS_SAVE_SYSTEM_SETTINGS, emu_sector, emu_path, &img_size);
 	if (!img)
 		return false;
 
@@ -315,12 +315,14 @@ void nyx_bt_init()
 	{
 		emummc_cfg_t emu;
 		load_emummc_cfg(&emu);
+
+		bool changed = _bt_import_hos(0, NULL);
+		if (emu.enabled && emu.sector)
+			changed |= _bt_import_hos(emu.sector, NULL);
+		else if (emu.enabled && emu.path)
+			changed |= _bt_import_hos(0, emu.path);
 		free(emu.path);
 		free(emu.nintendo_path);
-
-		bool changed = _bt_import_hos(0);
-		if (emu.enabled && emu.sector)
-			changed |= _bt_import_hos(emu.sector);
 		_bt_sd_end(mounted_here);
 
 		if (changed)

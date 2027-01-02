@@ -51,12 +51,20 @@ typedef struct _jc_info_t
 	u8   type;
 	u8   batt;
 	u16  voltage; // mV.
+	u8   fw_major;
+	u8   fw_minor;
 	u8   mac[6];
 	u8   serial[16];
 	u8   body[3];
 	u8   buttons[3];
 	u8   grip_l[3];
 	u8   grip_r[3];
+	u16  stick_cx;
+	u16  stick_cy;
+	u16  stick_x_min;
+	u16  stick_x_max;
+	u16  stick_y_min;
+	u16  stick_y_max;
 } jc_info_t;
 
 typedef struct _jc_gamepad_rpt_t

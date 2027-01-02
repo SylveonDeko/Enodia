@@ -83,6 +83,9 @@ public:
 	bool screenshot(std::vector<uint8_t> &xrgb);
 	bool touch(uint16_t x, uint16_t y, bool down);
 	bool pad(uint32_t buttons);
+	bool setTime(uint32_t localEpoch);
+	bool push(const std::string &local, const std::string &remote, const HekateProgress &progress);
+	bool pull(const std::string &remote, const std::string &local, const HekateProgress &progress);
 	static bool saveBmp(const std::string &path, const std::vector<uint8_t> &xrgb);
 	static constexpr unsigned kScreenW = 1280, kScreenH = 720;
 
@@ -93,6 +96,8 @@ private:
 	bool readInfo();
 	bool needDisk();
 	bool verifyFile(const std::string &name, uint64_t lba, uint64_t bytes, const HekateProgress &progress);
+	bool fileCommand(uint8_t op, ScsiDir dir, std::span<uint8_t> data, unsigned timeoutMs = 10000, uint32_t arg = 0);
+	bool sendPath(uint8_t op, const std::string &path, uint32_t arg = 0);
 
 	std::unique_ptr<ScsiTransport> dev_;
 	HekateInfo  info_{};

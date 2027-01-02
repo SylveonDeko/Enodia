@@ -21,5 +21,11 @@
 
 void create_tab_info(lv_obj_t *parent);
 int  dump_cal0();
+/// Opens the KFuses dump window
+lv_result_t create_window_kfuse_dump(lv_obj_t *btn);
+/// Asks to launch Lockpick RCM
+lv_result_t create_mbox_lockpick(lv_obj_t *btn);
+/// True when a new enough Lockpick_RCM.bin is on the SD card
+bool lockpick_exists_check();
 
 #endif

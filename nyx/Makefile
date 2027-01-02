@@ -24,7 +24,7 @@ TRACK_LDFLAGS = $(BUILDDIR)/.ldflags
 
 # Main and graphics.
 OBJS =  start64 arch libc nyx heap gfx \
-		gui gui_info gui_tools gui_options gui_bt gui_dock gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
+		gui gui_info gui_tools gui_options gui_bt gui_dock gui_entries gui_files gui_jctest gui_bootcheck gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
 		fe_emummc_tools fe_emmc_tools
 
 # Hardware.
@@ -47,7 +47,7 @@ OBJS += hos hos_save hos_save_fs pkg1 pkg2
 # Libraries.
 OBJS += diskio ff ffunicode ffsystem \
 		elfload elfreloc_aarch64 blz \
-		nyx_font_20 nyx_font_30 nyx_font_mono nyx_symbol_20 nyx_symbol_30 nyx_symbol_120 \
+		nyx_font_20 nyx_font_24 nyx_font_30 nyx_font_mono nyx_font_mono_24 nyx_symbol_20 nyx_symbol_30 nyx_symbol_120 \
 		nyx_theme
 
 OBJS := $(addsuffix .o, $(OBJS))

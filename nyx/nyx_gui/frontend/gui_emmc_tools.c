@@ -141,7 +141,7 @@ static void _create_window_backup_restore(emmcPartType_t type, const char* win_l
 	nyx_window_toggle_buttons(win, false);
 
 	// Refresh AutoRCM button.
-	if (emmc_btn_ctxt.restore && (type == PART_BOOT) && !emmc_btn_ctxt.raw_emummc)
+	if (autorcm_btn && emmc_btn_ctxt.restore && (type == PART_BOOT) && !emmc_btn_ctxt.raw_emummc)
 	{
 		lv_obj_set_checked(autorcm_btn, get_set_autorcm_status(false));
 		nyx_generic_onoff_toggle(autorcm_btn);
@@ -240,9 +240,7 @@ lv_result_t create_window_backup_restore_tool(lv_obj_t *btn)
 {
 	lv_obj_t *win;
 
-	emmc_btn_ctxt.restore = false;
-	if (strcmp(lv_label_get_text(nyx_btn_get_label(btn)), SYMBOL_UPLOAD"  Backup eMMC"))
-		emmc_btn_ctxt.restore = true;
+	emmc_btn_ctxt.restore = nyx_obj_get_idx(btn) == 1;
 
 	if (!emmc_btn_ctxt.restore)
 		win = nyx_create_standard_window(SYMBOL_SD" Backup", NULL);

@@ -235,9 +235,13 @@ typedef struct _nx_emmc_cal0_t
 	u8   crc16_pad61[0xF];
 } __attribute__((packed)) nx_emmc_cal0_t;
 
+// Reads whole GPP sectors, for images that are not on a partition
+typedef int (*nx_emmc_bis_reader_t)(u32 sector, u32 count, void *buff);
+
 int  nx_emmc_bis_read(u32 sector, u32 count, void *buff);
 int  nx_emmc_bis_write(u32 sector, u32 count, void *buff);
 void nx_emmc_bis_init(emmc_part_t *part, bool enable_cache, u32 emummc_offset);
 void nx_emmc_bis_end();
+void nx_emmc_bis_set_reader(nx_emmc_bis_reader_t reader);
 
 #endif
