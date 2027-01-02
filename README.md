@@ -29,7 +29,7 @@ Please report bugs here, not to hekate.
 - Nyx shows up on a TV through the official dock and through USB-C hubs or adapters with DP alt mode, at 1080p or 720p.
 - With USB Control on, you can drive Nyx from a PC with [enodia-usb](#enodia-usb), over USB or over serial on the right Joy-Con rail.
 - Boot entries can be shown as a list instead of icons, and you can reorder, hide, add, edit or delete them from Nyx. You can also boot an entry just once, or have Nyx autoboot whichever one you launched last.
-- The File Browser in Tools works on the files on your SD card, with an editor for text and ini files and a viewer for BMPs.
+- The File Browser in Tools works on the files on your SD card. It edits text and ini files and opens BMPs.
 - Boot Check in Tools tells you if the Atmosphère on your SD card supports the firmware on the sysMMC and the emuMMC.
 - Console Info shows each Joy-Con's battery level and firmware and has a test for the buttons and stick drift. Its microSD page can test the card's read and write speed.
 - The Appearance page of Options has a wallpaper picker, corner styles and a larger text size, along with high contrast and reduce motion.
@@ -219,7 +219,7 @@ Use `Options` in Nyx to edit the following configuration:
 | timedst=1          | Enables automatic daylight saving hour adjustment          |
 | homescreen=0       | Sets home screen. 0: Home menu, 1: All configs (merges Launch and More configs), 2: Launch, 3: More Configs. |
 | verification=1     | 0: Disable Backup/Restore verification, 1: Sparse (block based, fast and mostly reliable), 2: Full (sha256 based, slow and 100% reliable). |
-| launchlist=0       | 1: Shows boot entries as one list instead of icons, with the autoboot entry marked. |
+| launchlist=0       | 1: Shows boot entries as one list instead of icons and marks the autoboot entry. |
 | usbctrl=0          | 1: Lets a PC control Nyx over USB with `enodia-usb` while it is idle. |
 | bluetooth=0        | 1: Reconnects detached Joy-Cons and Pro Controllers wirelessly while Nyx runs. |
 | bootlast=0         | 1: Sets autoboot to the entry you launched last.           |
