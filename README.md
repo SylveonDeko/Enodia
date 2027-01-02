@@ -24,26 +24,31 @@ Please report bugs here, not to hekate.
 
 - Nyx runs in 64-bit on the main CPU cores instead of the BPMP and uses LVGL 9 with a new theme.
 - USB mass storage runs over USB 3.0 with write caching and read ahead, and SD cards that support DDR200 use it.
-- eMMC backups and restores take a lot less time and show the transfer rate as they go.
-- Turn on Bluetooth in Nyx Settings and detached Joy-Cons reconnect on their own. Attach each one once to save its pairing. Nyx also imports the Joy-Cons and Pro Controllers already paired in HOS.
-- Nyx shows up on a TV through the official dock and through USB-C hubs or adapters with DP alt mode.
-- With USB control on, a PC can launch boot entries, start UMS, take screenshots, tap the screen or press buttons, and back up or restore the eMMC using [enodia-usb](#enodia-usb). It also works over serial on the right Joy-Con rail.
-- Boot entries can be shown as one list instead of icons.
-- L and R switch tabs and Home closes whatever window is open.
-- Console info has a page for the Joy-Cons and the Bluetooth chip.
+- eMMC backups and restores are faster and show the transfer rate as they go.
+- With Bluetooth on, detached Joy-Cons reconnect on their own once you've attached each one to save its pairing. Joy-Cons and Pro Controllers already paired in HOS are imported too.
+- Nyx shows up on a TV through the official dock and through USB-C hubs or adapters with DP alt mode, at 1080p or 720p.
+- With USB Control on, you can drive Nyx from a PC with [enodia-usb](#enodia-usb), over USB or over serial on the right Joy-Con rail.
+- Boot entries can be shown as a list instead of icons, and you can reorder, hide, add, edit or delete them from Nyx. You can also boot an entry just once, or have Nyx autoboot whichever one you launched last.
+- The File Browser in Tools works on the files on your SD card, with an editor for text and ini files and a viewer for BMPs.
+- Boot Check in Tools tells you if the Atmosphère on your SD card supports the firmware on the sysMMC and the emuMMC.
+- Console Info shows each Joy-Con's battery level and firmware and has a test for the buttons and stick drift. Its microSD page can test the card's read and write speed.
+- The Appearance page of Options has a wallpaper picker, corner styles and a larger text size, along with high contrast and reduce motion.
+- L and R switch tabs and Home closes the open window, while the d-pad moves to whatever is closest in the direction you press.
 - Exception screens show the registers of the faulting code.
 
 <img src="docs/screenshots/tools.png" width="49%" alt="Tools tab"> <img src="docs/screenshots/info.png" width="49%" alt="Console Info tab">
 
-Launch List, USB Control and Bluetooth are off by default. Turn them on in Nyx Settings, which you open from the Home tab, then press Save Options. The Controllers page under Console Info shows whether the Joy-Cons are attached and whether the Bluetooth chip is running with its patch.
+Launch List starts off and you can turn it on in the Launch page of Options. USB Control and Bluetooth start off too and are in the Connections page. Settings are saved as you change them. Under Console Info, the Controllers page shows whether the Joy-Cons are attached and the Bluetooth page shows whether the chip is running with its patch.
 
-<img src="docs/screenshots/settings.png" width="49%" alt="Nyx Settings with the Launch List, USB Control and Bluetooth toggles"> <img src="docs/screenshots/controllers.png" width="49%" alt="Controllers and Bluetooth page">
+<img src="docs/screenshots/settings.png" width="49%" alt="Connections page of Options with the USB Control and Bluetooth toggles"> <img src="docs/screenshots/controllers.png" width="49%" alt="Controllers page of Console Info">
 
 
 
 ## Installing
 
 Copy the `bootloader` folder from the release zip to the root of your SD card. If you're coming from hekate, merge it over what's there. Then inject `enodia.bin` instead of `hekate.bin`, or put it wherever your modchip loads its payload from.
+
+With USB Control on, `enodia-usb update` installs the latest nightly and `enodia-usb update <tag>` installs that release.
 
 Nightly builds of main are posted as the Nightly prerelease.
 
@@ -203,7 +208,7 @@ Enodia has a boot storage in the binary that helps it configure it outside of BP
 
 ## Nyx Configuration keys/values (nyx.ini)
 
-Use `Nyx Settings` in Nyx to edit the following configuration:
+Use `Options` in Nyx to edit the following configuration:
 
 | Config option      | Description                                                |
 | ------------------ | ---------------------------------------------------------- |
@@ -217,6 +222,13 @@ Use `Nyx Settings` in Nyx to edit the following configuration:
 | launchlist=0       | 1: Shows boot entries as one list instead of icons, with the autoboot entry marked. |
 | usbctrl=0          | 1: Lets a PC control Nyx over USB with `enodia-usb` while it is idle. |
 | bluetooth=0        | 1: Reconnects detached Joy-Cons and Pro Controllers wirelessly while Nyx runs. |
+| bootlast=0         | 1: Sets autoboot to the entry you launched last.           |
+| tvmode=0           | TV resolution for DP alt mode. 0: 1080p, 1: 720p.          |
+| wallpaper=         | Path of a BMP to use as the background, or `none`. Empty uses `bootloader/res/background.bmp`. |
+| corners=0          | 0: Rounded, 1: Subtle, 2: Square.                          |
+| textsize=0         | 1: Large text.                                             |
+| contrast=0         | 1: High contrast.                                          |
+| reducemotion=0     | 1: Turns off animations.                                   |
 | ------------------ | ----- *The following can be edited via nyx.ini only* ----- |
 | umsemmcrw=0        | 1: eMMC/emuMMC UMS will be mounted as writable by default. |
 | jcdisable=0        | 1: Disables Joycon driver completely.                      |
@@ -243,7 +255,7 @@ cmake --build tools/enodia-usb/build
 sudo cp tools/enodia-usb/70-enodia-usb.rules /etc/udev/rules.d/
 ```
 
-Turn on USB control in Nyx Settings, plug the Switch in and run `enodia-usb` with no arguments to see what it can do. For serial, set `uartctrl=1` in `nyx.ini` and pass `-u` with your serial adapter, like `enodia-usb -u /dev/ttyUSB0 info`.
+Turn on USB Control in the Connections page of Options, plug the Switch in and run `enodia-usb` with no arguments to see what it can do. Besides controlling Nyx, it can push and pull files on the SD card and install a release zip. `enodia-usb time` sets the console's clock from the PC. For serial, set `uartctrl=1` in `nyx.ini` and pass `-u` with your serial adapter, like `enodia-usb -u /dev/ttyUSB0 info`.
 
 
 
