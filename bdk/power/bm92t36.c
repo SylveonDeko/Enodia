@@ -251,14 +251,12 @@ enum
 	DOCK_PS_RDY,
 	DOCK_DR_SWAP,
 	DOCK_DISC_ID,
-	DOCK_DISC_ID_ACCEPT,
 	DOCK_DISC_ID_READ,
 	DOCK_DISC_SVID,
 	DOCK_DISC_SVID_READ,
 	DOCK_DISC_MODE,
 	DOCK_DISC_MODE_READ,
 	DOCK_NIN_MODE,
-	DOCK_NIN_MODE_ACCEPT,
 	DOCK_NIN_MODE_READ,
 	DOCK_DP_ENTER,
 	DOCK_DP_CFG,
@@ -558,6 +556,10 @@ int bm92t36_dock_poll()
 		dock.insert_time = 0;
 		dock.alerts = 0;
 
+		u16 config1 = _bm92t36_read16(CONFIG1_REG);
+		if (config1 & CONFIG1_SPDSRC_MASK)
+			_bm92t36_write16(CONFIG1_REG, config1 & ~CONFIG1_SPDSRC_MASK);
+
 		return BM92T36_DOCK_NONE;
 	}
 
@@ -698,7 +700,7 @@ int bm92t36_dock_poll()
 	case DOCK_DISC_MODE:
 	case DOCK_NIN_MODE:
 		_bm92t36_cmd(CMD_ACCEPT_VDM);
-		_dock_wait(dock.state == DOCK_NIN_MODE ? DOCK_NIN_MODE_READ : dock.state + 1, ALERT_CMD_DONE, 1000);
+		_dock_wait(dock.state + 1, ALERT_CMD_DONE, 1000);
 		break;
 
 	case DOCK_DISC_ID_READ:
