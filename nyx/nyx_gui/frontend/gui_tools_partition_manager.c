@@ -2819,6 +2819,9 @@ static lv_obj_t *_create_part_slider(lv_obj_t *row, u32 bg, u32 ind, u32 knob, i
 
 lv_result_t create_window_partition_manager(bool emmc)
 {
+	if (nyx_sd_is_missing())
+		return LV_RESULT_OK;
+
 	lv_obj_t *win;
 
 	if (!emmc)

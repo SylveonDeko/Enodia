@@ -44,6 +44,9 @@ enum
 	SD_ERROR_RW_RETRY  = 2
 };
 
+// GPT name of the eMMC FAT partition that is used when there is no SD card.
+#define SD_EMMC_PART_NAME "hekate"
+
 extern sdmmc_t sd_sdmmc;
 extern sdmmc_storage_t sd_storage;
 extern FATFS sd_fs;
@@ -60,6 +63,11 @@ int  sd_mount();
 void sd_unmount();
 void sd_end();
 bool sd_is_gpt();
+bool sd_is_on_emmc();
+int  sd_disk_read(u32 sector, u32 num_sectors, void *buf);
+int  sd_disk_write(u32 sector, u32 num_sectors, void *buf);
+u32  sd_disk_get_offset();
+u32  sd_disk_get_sectors();
 void *sd_file_read(const char *path, u32 *fsize);
 int  sd_save_to_file(const void *buf, u32 size, const char *filename);
 

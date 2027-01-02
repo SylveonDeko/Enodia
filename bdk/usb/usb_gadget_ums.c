@@ -2467,13 +2467,39 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 		usb_hekate_scan_boot_entries();
 		sd_unmount();
 
-		sd_storage_cache_enable(&sd_storage, true, (u8 *)SDXC_BUF_ALIGNED);
+		if (!sd_is_on_emmc())
+		{
+			sd_storage_cache_enable(&sd_storage, true, (u8 *)SDXC_BUF_ALIGNED);
 
-		ums.lun.sdmmc   = &sd_sdmmc;
-		ums.lun.storage = &sd_storage;
+			ums.lun.sdmmc   = &sd_sdmmc;
+			ums.lun.storage = &sd_storage;
+		}
+		else
+		{
+			if (ums.lun.partition || emmc_set_partition(EMMC_GPP))
+			{
+				ums.set_text(ums.label, "#FFDD00 Failed to init SD!#");
+				res = 1;
+				goto init_fail;
+			}
+
+			ums.lun.type        = MMC_EMMC;
+			ums.lun.partition   = EMMC_GPP + 1;
+			ums.lun.offset      = sd_disk_get_offset();
+			ums.lun.num_sectors = sd_disk_get_sectors();
+			ums.lun.sdmmc       = &emmc_sdmmc;
+			ums.lun.storage     = &emmc_storage;
+		}
 	}
 	else
 	{
+		usb_hekate_clear_boot_entries();
+		if (!sd_mount())
+		{
+			usb_hekate_scan_boot_entries();
+			sd_unmount();
+		}
+
 		if (emmc_initialize(false))
 		{
 			ums.set_text(ums.label, "#FFDD00 Failed to init eMMC!#");
@@ -2484,13 +2510,6 @@ int usb_device_gadget_ums(usb_ctxt_t *usbs)
 
 		ums.lun.sdmmc   = &emmc_sdmmc;
 		ums.lun.storage = &emmc_storage;
-
-		usb_hekate_clear_boot_entries();
-		if (!sd_mount())
-		{
-			usb_hekate_scan_boot_entries();
-			sd_unmount();
-		}
 	}
 
 	ums.set_text(ums.label, "#C7EA46 Status:# Waiting for connection");

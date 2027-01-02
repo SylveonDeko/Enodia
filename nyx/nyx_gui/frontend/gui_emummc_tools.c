@@ -867,6 +867,9 @@ out1:
 
 lv_result_t create_win_emummc_tools(lv_obj_t *btn)
 {
+	if (nyx_sd_is_missing())
+		return LV_RESULT_OK;
+
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_EDIT" emuMMC Manage", NULL);
 	lv_obj_set_flex_flow(win, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(win, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);

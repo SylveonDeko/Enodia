@@ -621,6 +621,18 @@ lv_obj_t *nyx_mbox_create(const char *text, const char * const *btn_map, nyx_mbo
 	return mbox;
 }
 
+// Shows a message if the eMMC is used in place of an SD card.
+bool nyx_sd_is_missing()
+{
+	if (!sd_is_on_emmc())
+		return false;
+
+	static const char * const mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
+	nyx_mbox_create("#FF8000 No SD card#\n\nThis is not available when booted from eMMC.", mbox_btn_map, NULL, LV_HOR_RES / 9 * 5);
+
+	return true;
+}
+
 void nyx_mbox_close(lv_obj_t *mbox)
 {
 	lv_msgbox_close(mbox);

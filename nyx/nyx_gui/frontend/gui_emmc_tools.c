@@ -161,7 +161,11 @@ static lv_result_t _emmc_backup_buttons_decider(lv_obj_t *btn)
 	if (emmc_btn_ctxt.emmc_boot == btn)
 		_create_window_backup_restore(PART_BOOT, win_label);
 	else if (emmc_btn_ctxt.emmc_raw_gpp == btn)
+	{
+		if (nyx_sd_is_missing())
+			return LV_RESULT_OK;
 		_create_window_backup_restore(PART_RAW, win_label);
+	}
 	else if (emmc_btn_ctxt.emmc_sys == btn)
 	{
 		if (!emmc_btn_ctxt.restore)
@@ -339,6 +343,8 @@ lv_result_t create_window_backup_restore_tool(lv_obj_t *btn)
 	lv_obj_t *sd_emummc_raw = lv_button_create(h3);
 	nyx_create_onoff_button(h3, sd_emummc_raw, SYMBOL_SD" SD emuMMC Raw Partition", _emmc_backup_buttons_raw_toggle, false);
 	lv_obj_set_width(sd_emummc_raw, (LV_HOR_RES / 9) * 4);
+	if (sd_is_on_emmc())
+		lv_obj_set_disabled(sd_emummc_raw, true);
 	emmc_btn_ctxt.raw_emummc = false;
 
 	return LV_RESULT_OK;

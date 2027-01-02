@@ -83,6 +83,7 @@ void nyx_btn_bg_transp(lv_obj_t *btn);
 void nyx_btn_set_primary(lv_obj_t *btn);
 
 // Modal message box
+bool nyx_sd_is_missing();
 lv_obj_t *nyx_mbox_create(const char *text, const char * const *btn_map, nyx_mbox_action_t action, int32_t width);
 void nyx_mbox_add_btns(lv_obj_t *mbox, const char * const *btn_map, nyx_mbox_action_t action);
 void nyx_mbox_set_text(lv_obj_t *mbox, const char *text);

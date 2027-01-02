@@ -49,7 +49,7 @@ void usb_hekate_info_fill(usb_hekate_info_t *info, u32 lun_type, u32 lun_partiti
 	info->lun_partition = lun_partition;
 	info->lun_sectors   = lun_sectors;
 	info->lun_ro        = lun_ro;
-	info->sd_sectors    = sd_storage.initialized ? sd_storage.sec_cnt : 0;
+	info->sd_sectors    = (sd_storage.initialized || sd_is_on_emmc()) ? sd_disk_get_sectors() : 0;
 	info->emmc_sectors  = emmc_storage.initialized ? emmc_storage.sec_cnt : 0;
 	info->emmc_serial   = emmc_storage.initialized ? emmc_storage.cid.serial : 0;
 }
