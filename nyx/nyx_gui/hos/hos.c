@@ -367,7 +367,10 @@ int hos_keygen(pkg1_eks_t *eks, u32 mkey, tsec_ctxt_t *tsec_ctxt)
 
 	if (use_tsec)
 	{
-		EPRINTF("\nTSEC keygen is unavailable while Nyx runs on CCPLEX.");
+		if (mkey <= HOS_MKEY_VER_620)
+			EPRINTF("\nTSEC keygen for 6.2.0 and older is not supported.");
+		else
+			EPRINTF("\nTSEC keys are missing. Reload Nyx and try again.");
 		return 1;
 	}
 

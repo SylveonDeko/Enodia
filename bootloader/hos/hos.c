@@ -287,6 +287,36 @@ typedef struct _tsec_keys_t
 	u8 tmp[SE_KEY_128_SIZE];
 } tsec_keys_t;
 
+void hos_eks_prepare()
+{
+	if (h_cfg.t210b01)
+		return;
+
+	_hos_eks_get();
+	if (h_cfg.eks && h_cfg.eks->enabled == HOS_EKS_TSEC_VER)
+		return;
+
+	tsec_ctxt_t tsec_ctxt = { 0 };
+	tsec_ctxt.fw = sd_file_read("bootloader/sys/thk.bin", NULL);
+	if (!tsec_ctxt.fw)
+		return;
+
+	tsec_ctxt.size = 0x1F00;
+	tsec_ctxt.type = TSEC_FW_TYPE_NEW;
+
+	tsec_keys_t tsec_keys;
+	for (u32 i = 0; i < 16; i++)
+	{
+		if (tsec_query(&tsec_keys, &tsec_ctxt) >= 0)
+		{
+			_hos_eks_save();
+			break;
+		}
+	}
+
+	free(tsec_ctxt.fw);
+}
+
 static int _hos_keygen(pkg1_eks_t *eks, u32 mkey, tsec_ctxt_t *tsec_ctxt, bool stock, bool is_exo)
 {
 	static bool sbk_is_set = true;

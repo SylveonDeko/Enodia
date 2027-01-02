@@ -691,6 +691,8 @@ static void _nyx_load_run()
 	if (!nyx)
 		return;
 
+	hos_eks_prepare();
+
 	sd_end();
 
 	render_static_bootlogo();

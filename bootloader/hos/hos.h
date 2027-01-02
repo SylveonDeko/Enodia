@@ -133,6 +133,8 @@ typedef struct _merge_kip_t
 	link_t link;
 } merge_kip_t;
 
+// Saves the TSEC keys of an Erista unit to the SD card when they are missing there
+void hos_eks_prepare();
 void hos_launch(ini_sec_t *cfg);
 
 #endif
