@@ -261,12 +261,13 @@ static int _i2c_send_packet(u32 i2c_idx, const u8 *buf, u32 size, u32 dev_addr)
 	if (base[I2C_STATUS] & I2C_STATUS_NOACK)
 		res = 1;
 
-	// Wait for STOP and disable packet mode.
+	// Wait for STOP.
 	usleep(20);
-	base[I2C_CNFG] &= ~(PACKET_MODE_GO | NORMAL_MODE_GO);
 
 	if (res)
 		_i2c_recover(i2c_idx);
+	else
+		base[I2C_CNFG] &= ~(PACKET_MODE_GO | NORMAL_MODE_GO);
 
 	return res;
 }
@@ -366,12 +367,13 @@ out:
 	if (base[I2C_STATUS] & I2C_STATUS_NOACK)
 		res = 1;
 
-	// Wait for STOP and disable packet mode.
+	// Wait for STOP.
 	usleep(20);
-	base[I2C_CNFG] &= ~(PACKET_MODE_GO | NORMAL_MODE_GO);
 
 	if (res)
 		_i2c_recover(i2c_idx);
+	else
+		base[I2C_CNFG] &= ~(PACKET_MODE_GO | NORMAL_MODE_GO);
 
 	return res;
 }
