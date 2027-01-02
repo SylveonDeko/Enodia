@@ -1570,7 +1570,7 @@ ment_t ment_top[] = {
 	MDEF_END()
 };
 
-menu_t menu_top = { ment_top, "Enodia v6.5.6", 0, 0 };
+menu_t menu_top = { ment_top, "Enodia v" EN_VER_STR, 0, 0 };
 
 extern void pivot_stack(u32 stack_top);
 
